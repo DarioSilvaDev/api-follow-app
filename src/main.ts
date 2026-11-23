@@ -6,6 +6,7 @@ import { ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import * as express from 'express';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { resolveCorsOrigins } from './common/utils/cors-origins';
 import { ObserveInstrument } from './observe';
 
 async function bootstrap() {
@@ -17,10 +18,10 @@ async function bootstrap() {
     // abrir spans sobre providers, handlers y queries. Convive con pino.
     instrument: ObserveInstrument,
     cors: {
-      origin:
-        envs.NODE_ENV === 'production'
-          ? [envs.CORS_ORIGIN]
-          : ['http://localhost:3000'],
+      // D-212: el CORS lo gobierna CORS_ORIGIN SIEMPRE (antes el array estaba
+      // hardcodeado: en dev la env var se ignoraba y en prod no se parseaba
+      // la lista separada por comas).
+      origin: resolveCorsOrigins(envs.CORS_ORIGIN, envs.NODE_ENV),
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
       credentials: true,
     },

@@ -5517,3 +5517,58 @@ columna nullable lternateContactPhone (E.164) en CareEpisode, misma
 proyección que internalNotes, enmascarado con maskPhone, validación con
 uildE164. Decisiones de producto pendientes: capturar también el nombre de
 quien trae el auto; política de retención/borrado de ese PII.
+
+---
+
+## D-210 - Rewrite `/api` del frontend: de `vercel.json` a `next.config.ts` con `API_PROXY_TARGET`
+
+**Fecha:** 2026-11-21 · **Estado:** ACCEPTED · **Tipo:** Infra / Frontend / Deploy
+
+**Fuente:** recomendación del Frontend Tech Lead (2026-11-21), aprobada por el usuario. Continúa el patrón same-origin de D-136.
+
+**Contexto:** el proxy same-origin `/api/*` (D-136) vivía en un `vercel.json` con destino estático. Ese archivo no puede leer variables de entorno ni scopearse por environment de Vercel, y su destino había quedado apuntando a un dev tunnel efímero (`4rk90pjm-3001.brs.devtunnels.ms`) → `502 Bad Gateway` en producción (2026-11-18).
+
+**Decisión:**
+
+- El rewrite pasa a `next.config.ts` con destino dinámico `API_PROXY_TARGET` (**server-side**, sin prefijo `NEXT_PUBLIC_`; se evalúa en build time).
+- **Default:** `https://api-follow-app.onrender.com` — Production y Preview no requieren definir la variable (con un backend de staging disponible, Preview pasa a apuntar a staging cambiando solo esa env en Vercel).
+- **Validación fail-fast:** si el valor no matchea `^https?:\/\/[^/]+$` (sin path ni trailing slash), el build corta con error explícito.
+- `rewrites()` en **array form** (afterFiles): el filesystem tiene prioridad; no coexiste con `vercel.json` — **`vercel.json` fue eliminado** en las ramas `refactor/ux-ui`, `development` y `main`.
+- **Vercel:** `NEXT_PUBLIC_API_URL=/api` (relativa, same-origin) en Production y Preview. **Local/`vercel dev`:** `API_PROXY_TARGET=http://localhost:3001` en `.env.local` (el backend Nest corre en 3001).
+- Verificación E2E 2026-11-21: registro → email Resend → verificación → login contra `https://autentia-ui.vercel.app` funcionando.
+
+**Consecuencias:** cambiar el destino exige redeploy (la variable queda horneada en el build). Los previews pegan al backend de producción hasta que se apunte `API_PROXY_TARGET` del environment Preview al staging (D-210 es el mecanismo para hacerlo sin tocar código). El rewrite funciona igual en `next dev`, self-hosting y Vercel (portabilidad).
+
+---
+
+## D-211 - Emails en producción: Resend + subdominio `mail.pawgo-pet.com`
+
+**Fecha:** 2026-11-21 (dominio verificado en Resend: 2026-11-18) · **Estado:** ACCEPTED · **Tipo:** Infra / Email
+
+**Contexto:** Render free bloquea tráfico saliente SMTP (puertos 25/465/587 desde 2025-09-26; el 25 en todos los planes), por lo que Ethereal/nodemailer **no funcionan desde producción**. El backend ya soporta `MAIL_PROVIDER=resend` (HTTPS, puerto 443) y Resend exige un dominio verificado para enviar a destinatarios arbitrarios (sin verificar, solo entrega al dueño de la cuenta, desde `onboarding@resend.dev`).
+
+**Decisión:**
+
+- `MAIL_PROVIDER=resend` + `RESEND_API_KEY` en Render (production).
+- `SMTP_FROM=Autentia <no-reply@mail.pawgo-pet.com>` — subdominio verificado en Resend. **El dominio debe coincidir exactamente con el verificado** (alineación DKIM); cambiar el remitente exige re-verificación.
+- `FRONTEND_URL=https://autentia-ui.vercel.app` en Render: todos los links de email (verificación, reset de password, invitaciones) se arman con esta variable. Enlace directo: `sendTransferRequestEmail` pasó a usar `FRONTEND_URL` (bug: usaba `CORS_ORIGIN`, ver D-212).
+- **Ethereal/nodemailer queda exclusivamente para dev local**; `MAIL_PROVIDER=mock` para tests que no envían nada.
+- **Caveat aceptado:** `pawgo-pet.com` es el dominio de otro proyecto del dueño — identidad de remitente y reputación de envío quedan acopladas entre ambos productos. Si Autentia crece con tráfico real, evaluar un dominio propio (~10 USD/año).
+
+**Consecuencias:** para enviar a usuarios reales el dominio debe permanecer verificado en Resend (rotar DNS = cortar emails). Los emails de prod salen del free tier de Resend (límite diario/mensual); SMTP_HOST/USER/PASS/SECURE no aplican con `resend`.
+
+---
+
+## D-212 - `CORS_ORIGIN` gobierna el CORS del backend (antes estaba hardcodeado en `main.ts`)
+
+**Fecha:** 2026-11-21 · **Estado:** ACCEPTED · **Tipo:** Backend / Seguridad · **Enmienda:** 2026-11-21 (ver "Decisión")
+
+**Contexto:** `envs.CORS_ORIGIN` nunca configuró el CORS: `main.ts` declara los orígenes permitidos en un array literal (hardcodeado). El único consumidor de la variable era `sendTransferRequestEmail`, que la usaba para armar un link (bug, corregido en D-211).
+
+**Decisión:**
+
+- `sendTransferRequestEmail` usa `FRONTEND_URL` como base de sus links.
+- **Enmienda:** el CORS del backend lee **siempre** `CORS_ORIGIN` (nueva util `resolveCorsOrigins` en `src/common/utils/cors-origins.ts`): parsea lista separada por comas, normaliza cada entrada (trim, minúsculas, sin `/` final), agrega `http://localhost:3000` en no-producción y traduce `*`/vacío a `true` (reflejar el origen del request; con `credentials: true` el `*` literal lo rechazan los browsers). La redacción anterior ("quedó huérfana, puede eliminarse") queda **derogada**: la variable sí gobierna el CORS.
+- Valor en producción: `https://autentia-ui.vercel.app` (agregar el alias de preview si algo necesita llamar cross-origin directo). Con el rewrite same-origin de D-136/D-210 el browser casi no hace requests cross-origin a Render, pero el CORS es red de seguridad si algo llama directo al backend.
+
+**Consecuencias:** requiere redeploy del backend para que el fix del link de transferencia (D-211) y el CORS basado en `CORS_ORIGIN` tomen efecto.
