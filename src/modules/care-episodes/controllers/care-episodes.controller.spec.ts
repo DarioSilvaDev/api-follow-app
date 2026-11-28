@@ -30,6 +30,12 @@ import { JwtAuthGuard } from '../../auth/strategies/jwt-auth.guard';
  *     method — WorkshopOnlyGuard + ThrottlerGuard (no PermissionsGuard:
  *              lookup does not need the permission, only WORKSHOP context +
  *              rate limiting to prevent plate enumeration — spec §6.2)
+ *
+ *   GET /care-episodes (F-023 list + D-213 primaryPhoto opt-in):
+ *     class  — JwtAuthGuard + ContextGuard
+ *     method — WorkshopOnlyGuard BEFORE PermissionsGuard +
+ *              @Permissions('care-episode.list'); ?signed=true se reenvía
+ *              al handler (autoridad = episodio del workshop, NO /vehicles/*).
  */
 describe('CareEpisodesController — F-020 guard matrix', () => {
   const classGuards = Reflect.getMetadata(
@@ -141,6 +147,90 @@ describe('CareEpisodesController — F-020 guard matrix', () => {
     expect(guards.indexOf(WorkshopOnlyGuard)).toBeLessThan(
       guards.indexOf(PermissionsGuard),
     );
+  });
+
+  // ──────────────────────────────────────────────────────
+  // GET /care-episodes (F-023 listado + D-213 miniatura)
+  // ──────────────────────────────────────────────────────
+
+  it('GET list carries @Permissions(care-episode.list)', () => {
+    expect(permissionsFor('list')).toEqual(['care-episode.list']);
+  });
+
+  it('GET list carries WorkshopOnlyGuard BEFORE PermissionsGuard (no super_admin bypass)', () => {
+    const guards = methodGuards('list');
+    expect(guards).toContain(WorkshopOnlyGuard);
+    expect(guards.indexOf(WorkshopOnlyGuard)).toBeLessThan(
+      guards.indexOf(PermissionsGuard),
+    );
+  });
+
+  it('GET list reenvía signed=true al handler (D-213, opt-in)', async () => {
+    const listHandler = {
+      execute: jest.fn().mockResolvedValue({ data: [], meta: {} }),
+    };
+    const ctx = {
+      type: 'WORKSHOP',
+      userId: 'user-1',
+      workshopId: 'w-1',
+      memberId: 'member-1',
+      roleId: 'role-1',
+    } as const;
+    const fakeController = { listCareEpisodesHandler: listHandler };
+
+    await CareEpisodesController.prototype.list.call(
+      fakeController,
+      ctx,
+      '1',
+      '5',
+      'ABC',
+      'true',
+    );
+
+    expect(listHandler.execute).toHaveBeenCalledWith({
+      workshopId: 'w-1',
+      page: 1,
+      limit: 5,
+      q: 'ABC',
+      signed: true,
+    });
+  });
+
+  it('GET list sin signed (o con valor distinto de "true") NO pide firma', async () => {
+    const listHandler = {
+      execute: jest.fn().mockResolvedValue({ data: [], meta: {} }),
+    };
+    const ctx = {
+      type: 'WORKSHOP',
+      userId: 'user-1',
+      workshopId: 'w-1',
+      memberId: 'member-1',
+      roleId: 'role-1',
+    } as const;
+    const fakeController = { listCareEpisodesHandler: listHandler };
+
+    for (const signed of [undefined, 'false', 'TRUE']) {
+      await CareEpisodesController.prototype.list.call(
+        fakeController,
+        ctx,
+        undefined,
+        undefined,
+        undefined,
+        signed,
+      );
+    }
+
+    expect(listHandler.execute).toHaveBeenCalledTimes(3);
+    const calls = listHandler.execute.mock.calls as unknown[][];
+    for (const call of calls) {
+      expect(call[0]).toEqual({
+        workshopId: 'w-1',
+        page: undefined,
+        limit: undefined,
+        q: undefined,
+        signed: false,
+      });
+    }
   });
 
   // ──────────────────────────────────────────────────────

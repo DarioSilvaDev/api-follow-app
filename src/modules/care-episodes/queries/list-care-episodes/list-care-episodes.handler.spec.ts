@@ -1,4 +1,6 @@
 import { ListCareEpisodesHandler } from './list-care-episodes.handler';
+import { PrismaService } from '../../../../common/database/prisma.service';
+import { StorageR2Service } from '../../../../common/storage/storage-r2.service';
 
 /**
  * ListCareEpisodesHandler — F-023 (RF-2/RF-4).
@@ -16,6 +18,7 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
   let prismaMock: {
     careEpisode: { count: jest.Mock; findMany: jest.Mock };
   };
+  let storageMock: { getSignedUrl: jest.Mock };
 
   const workshopId = 'w-1';
 
@@ -36,7 +39,7 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
   }
 
   /** Detalle de la fase 2 (join de catálogo; mismo shape del `select`). */
-  function detail(row: LightRow) {
+  function detail(row: LightRow, photos: { key: string }[] = []) {
     return {
       id: row.id,
       vehicleId: `v-${row.id}`,
@@ -53,6 +56,7 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
         manufactureYear: 2020,
         brandName: 'Toyota',
         modelName: 'Corolla',
+        photos,
         version: {
           name: 'Corolla',
           model: { name: 'Corolla', brand: { name: 'Toyota' } },
@@ -66,9 +70,18 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
    * página, devueltos desordenados a propósito: el `in` de Prisma no preserva
    * orden y el handler re-ordena con el rank del sort D-070).
    */
-  function mockTwoPhases(lightRows: LightRow[], detailOrder?: string[]) {
+  function mockTwoPhases(
+    lightRows: LightRow[],
+    detailOrder?: string[],
+    photosByEpisodeId: Record<string, { key: string }[]> = {},
+  ) {
     prismaMock.careEpisode.count.mockResolvedValue(lightRows.length);
-    const byId = new Map(lightRows.map((row) => [row.id, detail(row)]));
+    const byId = new Map(
+      lightRows.map((row) => [
+        row.id,
+        detail(row, photosByEpisodeId[row.id] ?? []),
+      ]),
+    );
     const details = (detailOrder ?? lightRows.map((row) => row.id)).map((id) =>
       byId.get(id)!,
     );
@@ -81,7 +94,14 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
     prismaMock = {
       careEpisode: { count: jest.fn(), findMany: jest.fn() },
     };
-    handler = new ListCareEpisodesHandler(prismaMock as any);
+    storageMock = { getSignedUrl: jest.fn() };
+    storageMock.getSignedUrl.mockResolvedValue(
+      'https://storage.example/signed',
+    );
+    handler = new ListCareEpisodesHandler(
+      prismaMock as unknown as PrismaService,
+      storageMock as unknown as StorageR2Service,
+    );
   });
 
   // ──────────────────────────────────────────────────────
@@ -371,5 +391,95 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
       totalPages: 1,
     });
     expect(prismaMock.careEpisode.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  // ──────────────────────────────────────────────────────
+  // D-213 — primaryPhoto aditivo y opt-in (miniatura del taller)
+  // ──────────────────────────────────────────────────────
+
+  const photoRow = lightRow(
+    'ce-a',
+    new Date('2026-10-10T00:00:00.000Z'),
+    null,
+    new Date('2026-10-10T00:00:00.000Z'),
+  );
+  const PHOTO_KEY = 'vehicles/v-ce-a/photos/main.webp';
+
+  it('sin `signed` NO emite primaryPhoto y NO firma (contrato F-023 intacto)', async () => {
+    mockTwoPhases([photoRow], undefined, {
+      'ce-a': [{ key: PHOTO_KEY }],
+    });
+
+    const result = await handler.execute({ workshopId });
+
+    expect(result.data[0].vehicle).not.toHaveProperty('primaryPhoto');
+    expect(storageMock.getSignedUrl).not.toHaveBeenCalled();
+    expect(Object.keys(result.data[0].vehicle).sort()).toEqual(
+      ['brand', 'licensePlate', 'manufactureYear', 'model'].sort(),
+    );
+  });
+
+  it('con `signed: true` emite SOLO url + expiresAt de la foto principal (nunca key)', async () => {
+    mockTwoPhases([photoRow], undefined, {
+      'ce-a': [{ key: PHOTO_KEY }],
+    });
+
+    const before = Date.now();
+    const result = await handler.execute({ workshopId, signed: true });
+
+    const photo = result.data[0].vehicle.primaryPhoto;
+    expect(photo).toMatchObject({ url: 'https://storage.example/signed' });
+    expect(photo).not.toHaveProperty('key');
+    expect(photo!.expiresAt).toBeInstanceOf(Date);
+    expect(photo!.expiresAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(storageMock.getSignedUrl).toHaveBeenCalledTimes(1);
+    expect(storageMock.getSignedUrl).toHaveBeenCalledWith(PHOTO_KEY);
+    // source='owner' con workshopId del contexto se incluye igual.
+    expect(result.data[0].source).toBe('owner');
+    expect(result.meta).toEqual({
+      total: 1,
+      page: 1,
+      limit: 20,
+      totalPages: 1,
+    });
+  });
+
+  it('con `signed: true` y sin fotos emite primaryPhoto: null y NO firma', async () => {
+    mockTwoPhases([photoRow]); // vehicle.photos = []
+
+    const result = await handler.execute({ workshopId, signed: true });
+
+    expect(result.data[0].vehicle.primaryPhoto).toBeNull();
+    expect(storageMock.getSignedUrl).not.toHaveBeenCalled();
+  });
+
+  it('la fase 2 pide UNA sola foto ordenada por isPrimary desc, createdAt desc', async () => {
+    mockTwoPhases([photoRow], undefined, {
+      'ce-a': [{ key: PHOTO_KEY }],
+    });
+
+    await handler.execute({ workshopId, signed: true });
+
+    const calls = prismaMock.careEpisode.findMany.mock.calls as unknown[][];
+    const phase2 = calls[1][0] as {
+      select: { vehicle: { select: { photos: unknown } } };
+    };
+    expect(phase2.select.vehicle.select.photos).toEqual({
+      orderBy: [{ isPrimary: 'desc' }, { createdAt: 'desc' }],
+      take: 1,
+      select: { key: true },
+    });
+    expect(phase2.select.vehicle.select.photos).not.toHaveProperty('document');
+  });
+
+  it('propaga el error de storage (no silencia la firma fallida)', async () => {
+    mockTwoPhases([photoRow], undefined, {
+      'ce-a': [{ key: PHOTO_KEY }],
+    });
+    storageMock.getSignedUrl.mockRejectedValueOnce(new Error('storage down'));
+
+    await expect(handler.execute({ workshopId, signed: true })).rejects.toThrow(
+      'storage down',
+    );
   });
 });

@@ -8,12 +8,16 @@ import type {
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../../../../common/constants';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { formatDateOnly } from '../../../../common/dates/date-only';
+import { StorageR2Service } from '../../../../common/storage/storage-r2.service';
+import { envs } from '../../../../config/envs';
 
 export interface ListCareEpisodesQuery {
   workshopId: string;
   page?: number;
   limit?: number;
   q?: string;
+  /** D-213: opt-in — emitir `vehicle.primaryPhoto` con URL firmada. */
+  signed?: boolean;
 }
 
 /**
@@ -50,6 +54,13 @@ export interface CareEpisodeListItem {
     brand: string | null;
     model: string | null;
     manufactureYear: number | null;
+    /**
+     * D-213 (aditivo / OPT-IN): AUSENTE si no se pide `?signed=true`.
+     * `null` = el vehículo no tiene fotos. Nunca incluye `key`, `id`,
+     * `caption`, `isPrimary` ni el resto de la galería. `expiresAt` se
+     * serializa como ISO 8601 UTC en JSON.
+     */
+    primaryPhoto?: { url: string; expiresAt: Date } | null;
   };
 }
 
@@ -84,12 +95,26 @@ export interface CareEpisodeListMeta {
  * El orden NO se delega a Prisma orderBy: el compuesto no replica el
  * coalesce cuando serviceDate es null y checkedInAt está seteado (rechazo
  * TL en 2-3; misma semántica exacta que get-vehicle-history.handler.ts).
+ *
+ * D-213: con `signed=true` se agrega `vehicle.primaryPhoto` (una sola firma
+ * por fila de la página). La autoridad sigue siendo el episodio del
+ * workshop activo (WorkshopOnlyGuard + `care-episode.list`), NO el acceso
+ * genérico al vehículo (`/vehicles/*` conserva su modo estricto D-024 A1.4).
  */
 @Injectable()
 export class ListCareEpisodesHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageR2Service,
+  ) {}
 
-  async execute({ workshopId, page, limit, q: rawQParam }: ListCareEpisodesQuery) {
+  async execute({
+    workshopId,
+    page,
+    limit,
+    q: rawQParam,
+    signed,
+  }: ListCareEpisodesQuery) {
     const safePage =
       typeof page === 'number' && Number.isFinite(page)
         ? Math.max(1, Math.trunc(page))
@@ -182,6 +207,14 @@ export class ListCareEpisodesHandler {
                 },
               },
             },
+            // D-213: SOLO la foto principal candidata (1 fila, sin galería).
+            // Mismo orden que list-photos.handler: isPrimary desc, luego
+            // createdAt desc (cubre datos legacy sin `isPrimary`).
+            photos: {
+              orderBy: [{ isPrimary: 'desc' }, { createdAt: 'desc' }],
+              take: 1,
+              select: { key: true },
+            },
           },
         },
       },
@@ -192,30 +225,54 @@ export class ListCareEpisodesHandler {
     const rank = new Map(pageRows.map((row, index) => [row.id, index]));
     details.sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
 
+    const data = await Promise.all(
+      details.map(async (episode): Promise<CareEpisodeListItem> => {
+        // D-213: solo la primera foto (ya ordenada isPrimary desc, createdAt
+        // desc). Si storage falla, el error propaga (misma regla que el detalle
+        // de episodio y vehicles.controller).
+        const primaryPhoto = episode.vehicle.photos[0];
+        return {
+          id: episode.id,
+          vehicleId: episode.vehicleId,
+          title: episode.title,
+          status: episode.status,
+          source: episode.source,
+          verification: episode.verification,
+          canonicalDate: this.canonicalDate(episode).toISOString(),
+          canonicalDateOnly: formatDateOnly(episode.serviceDate),
+          mileageIn: episode.mileageIn,
+          vehicle: {
+            licensePlate: episode.vehicle.licensePlate,
+            brand:
+              episode.vehicle.version?.model?.brand?.name ??
+              episode.vehicle.brandName ??
+              null,
+            model:
+              episode.vehicle.version?.model?.name ??
+              episode.vehicle.modelName ??
+              null,
+            manufactureYear: episode.vehicle.manufactureYear,
+            // D-213: AUSENTE si no se pide `?signed=true` (F-023 intacto).
+            // Nunca se emite `key`, ni la galería completa.
+            ...(signed
+              ? {
+                  primaryPhoto: primaryPhoto
+                    ? {
+                        url: await this.storage.getSignedUrl(primaryPhoto.key),
+                        expiresAt: new Date(
+                          Date.now() + envs.SIGNED_URL_EXPIRES_SECONDS * 1000,
+                        ),
+                      }
+                    : null,
+                }
+              : {}),
+          },
+        };
+      }),
+    );
+
     return {
-      data: details.map((episode): CareEpisodeListItem => ({
-        id: episode.id,
-        vehicleId: episode.vehicleId,
-        title: episode.title,
-        status: episode.status,
-        source: episode.source,
-        verification: episode.verification,
-        canonicalDate: this.canonicalDate(episode).toISOString(),
-        canonicalDateOnly: formatDateOnly(episode.serviceDate),
-        mileageIn: episode.mileageIn,
-        vehicle: {
-          licensePlate: episode.vehicle.licensePlate,
-          brand:
-            episode.vehicle.version?.model?.brand?.name ??
-            episode.vehicle.brandName ??
-            null,
-          model:
-            episode.vehicle.version?.model?.name ??
-            episode.vehicle.modelName ??
-            null,
-          manufactureYear: episode.vehicle.manufactureYear,
-        },
-      })),
+      data,
       meta: {
         total,
         page: safePage,

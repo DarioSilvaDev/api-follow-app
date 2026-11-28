@@ -257,6 +257,10 @@ export class CareEpisodesController {
   // q (patente, D-F023-1a — único filtro) — el saneo y los clamps viven en
   // el handler (D-TL-F023-4). `q` ausente, <2 caracteres tras trim o no-string
   // (?q=a&q=b) → se comporta como sin `q` (NO 400).
+  // D-213: `signed=true` agrega de forma OPT-IN `vehicle.primaryPhoto` por
+  // fila (URL presignada + expiresAt). Sin el flag el contrato F-023 queda
+  // intacto. Guards/permiso NO cambian: la autoridad es el episodio del
+  // workshop activo, NO el acceso genérico al vehículo (/vehicles/*).
 
   @Get()
   @UseGuards(WorkshopOnlyGuard, PermissionsGuard)
@@ -266,6 +270,7 @@ export class CareEpisodesController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('q') q?: string,
+    @Query('signed') signed?: string,
   ) {
     if (ctx.type !== 'WORKSHOP') {
       // Unreachable: WorkshopOnlyGuard already rejects non-WORKSHOP contexts.
@@ -278,6 +283,7 @@ export class CareEpisodesController {
       page: page !== undefined ? Number(page) : undefined,
       limit: limit !== undefined ? Number(limit) : undefined,
       q,
+      signed: signed === 'true',
     });
   }
 
