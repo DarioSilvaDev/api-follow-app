@@ -30,6 +30,9 @@ import { UpdateMyAliasDto } from '../dto/update-my-alias.dto';
 import { UpdateMyProfileDto } from '../dto/update-my-profile.dto';
 import { UpdateMyProfileCommand } from '../commands/update-my-profile/update-my-profile.command';
 import { UpdateMyProfileHandler } from '../commands/update-my-profile/update-my-profile.handler';
+import { UpdateTourCompletionCommand } from '../commands/update-tour-completion/update-tour-completion.command';
+import { UpdateTourCompletionHandler } from '../commands/update-tour-completion/update-tour-completion.handler';
+import { CompleteTourDto } from '../dto/complete-tour.dto';
 
 @Controller('users')
 @UseGuards(JwtAuthGuard)
@@ -44,6 +47,7 @@ export class UsersController {
     private readonly getMyAliasHandler: GetMyAliasHandler,
     private readonly updateMyAliasHandler: UpdateMyAliasHandler,
     private readonly updateMyProfileHandler: UpdateMyProfileHandler,
+    private readonly updateTourCompletionHandler: UpdateTourCompletionHandler,
   ) {}
 
   @Post()
@@ -93,6 +97,21 @@ export class UsersController {
     @Body() dto: UpdateMyAliasDto,
   ) {
     return this.updateMyAliasHandler.execute(user.id, dto);
+  }
+
+  // Marca un tour específico como visto. El frontend llama a este endpoint
+  // cuando el usuario termina o cierra un tour, para que el flag
+  // correspondiente persista en BD y no reaparezca en otros dispositivos ni
+  // tras borrar el localStorage del navegador.
+  // Body: { tourId: 'onboarding' | 'branch' | 'profile' | 'specialty' | 'careEpisode' }
+  @Patch('me/tour-complete')
+  async completeTour(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CompleteTourDto,
+  ) {
+    return this.updateTourCompletionHandler.execute(
+      new UpdateTourCompletionCommand(user.id, dto.tourId),
+    );
   }
 
   @Get(':id')

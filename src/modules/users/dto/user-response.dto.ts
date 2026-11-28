@@ -13,6 +13,11 @@ export class UserResponseDto {
   emailVerifiedAt!: Date | null;
   createdAt!: Date | null;
   updatedAt!: Date | null;
+  hasSeenOnboarding!: boolean;
+  hasSeenBranchTour!: boolean;
+  hasSeenProfileTour!: boolean;
+  hasSeenSpecialtyTour!: boolean;
+  hasSeenCareEpisodeTour!: boolean;
   roles?: RoleDto[];
 
   static from(user: User): UserResponseDto {
@@ -28,6 +33,11 @@ export class UserResponseDto {
       emailVerifiedAt: user.emailVerifiedAt,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
+      hasSeenOnboarding: user.hasSeenOnboarding,
+      hasSeenBranchTour: user.hasSeenBranchTour,
+      hasSeenProfileTour: user.hasSeenProfileTour,
+      hasSeenSpecialtyTour: user.hasSeenSpecialtyTour,
+      hasSeenCareEpisodeTour: user.hasSeenCareEpisodeTour,
     };
   }
 }

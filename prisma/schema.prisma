@@ -66,6 +66,11 @@ model User {
   createdClaims                  VehicleClaimInvite[]    @relation("ClaimInviteCreatedBy")
   disputesOpened                 VehicleClaimDispute[]   @relation("DisputeOpenedBy")
   disputesReviewed               VehicleClaimDispute[]   @relation("DisputeReviewedBy")
+  hasSeenOnboarding              Boolean                 @default(false) @map("has_seen_onboarding")
+  hasSeenBranchTour              Boolean                 @default(false) @map("has_seen_branch_tour")
+  hasSeenProfileTour             Boolean                 @default(false) @map("has_seen_profile_tour")
+  hasSeenSpecialtyTour           Boolean                 @default(false) @map("has_seen_specialty_tour")
+  hasSeenCareEpisodeTour         Boolean                 @default(false) @map("has_seen_care_episode_tour")
 
   @@map("users")
 }

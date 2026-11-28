@@ -27,6 +27,11 @@ export class GetSessionHandler {
         avatarUrl: true,
         language: true,
         status: true,
+        hasSeenOnboarding: true,
+        hasSeenBranchTour: true,
+        hasSeenProfileTour: true,
+        hasSeenSpecialtyTour: true,
+        hasSeenCareEpisodeTour: true,
         _count: {
           select: {
             ownerships: { where: { endsAt: null } },
