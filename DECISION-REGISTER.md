@@ -334,7 +334,7 @@ Hasta entonces, `Identity` permanece como concepto futuro.
 
 # D-004 â€” Active Context
 
-**Estado:** `PENDING`
+**Estado:** `ACCEPTED`
 **Tipo:** Architecture / Authorization / Product
 **Prioridad:** P0
 
@@ -397,7 +397,7 @@ Por lo tanto, **no implementar todavÃ­a el modelo frontend definitivo de Activ
 
 # D-005 â€” CareEpisode
 
-**Estado:** `PENDING`
+**Estado:** `ACCEPTED`
 **Tipo:** Domain / Product / Architecture
 **Prioridad:** P0
 
@@ -847,7 +847,7 @@ antes de construir workflows avanzados de ownership.
 
 # D-019 â€” SemÃ¡ntica de vehÃ­culos en WORKSHOP context
 
-**Estado:** `PENDING`
+**Estado:** `ACCEPTED`
 **Tipo:** Product / Domain
 
 ### Pregunta
@@ -930,7 +930,7 @@ CoordinaciÃ³n de release (cambio breaking asociado):
 
 # D-021 â€” Session-driven vs route-driven Active Context
 
-**Estado:** `PENDING`
+**Estado:** `ACCEPTED`
 **Tipo:** Product / Architecture
 
 ### Problema
@@ -960,6 +960,19 @@ Authorization
 ```
 
 La URL puede actuar como mecanismo de navegaciÃ³n/persistencia UX.
+
+### Decisión
+
+Se adopta la **Opción A (sesión-driven)** como modelo de autoridad del Active Context:
+
+- El contexto activo vive en la sesión/backend y se envía por headers `X-Context-Type` / `X-Context-Id` en cada request.
+- La URL es solo navegación/persistencia UX, **nunca** autoridad de autorización.
+- El backend revalida el contexto por request mediante `ContextResolver` + `ContextGuard` (contexto inválido → `403`, sin fallback silencioso a `PERSONAL`, ver D-020).
+- El frontend persiste la selección UX en `sessionStorage` (clave `autentia:active-context:v1`, por pestaña, sin persistencia entre reinicios ni multi-pestaña).
+- SSR/deep links: el contexto se resuelve del header de request, no de la URL; los deep links no fuerzan contexto por sí solos.
+- Cookie HttpOnly: la sesión de autenticación vive en cookies HttpOnly (D-001); el contexto activo es una dimensión de autorización separada.
+
+Esto queda registrado como `ACCEPTED`. Los puntos restantes (persistencia entre reinicios, múltiples pestañas) quedan como mejoras post-MVP sin bloquear la implementación.
 
 ### Pendiente
 
@@ -1011,16 +1024,13 @@ taller" de "taller revocado"; la degradación debe ser visible en la UI para no
 repetir el fallo original (alta guardada en PERSONAL en silencio) y para
 respetar D-020 (un contexto inválido no se degrada en silencio).
 
-Sigue **PENDING** el alcance amplio de D-021: autoridad definitiva del
-contexto (sesión vs ruta), comportamiento SSR/deep links, cookie HttpOnly
-(SEC-002 del registro de decisiones del frontend, `PENDING`), persistencia
-entre reinicios y múltiples pestañas.
+**Decisión registrada:** `ACCEPTED` (Opción A sesión-driven). Los puntos de alcance amplio (SSR/deep links, persistencia entre reinicios, múltiples pestañas, cookie HttpOnly/SEC-002) quedan como mejoras post-MVP sin bloquear la implementación.
 
 ---
 
 # D-022 â€” MVP CareEpisode policies
 
-**Estado:** `PENDING`
+**Estado:** `ACCEPTED`
 **Tipo:** Product / Domain
 
 ### Debe definirse
@@ -5572,3 +5582,19 @@ quien trae el auto; política de retención/borrado de ese PII.
 - Valor en producción: `https://autentia-ui.vercel.app` (agregar el alias de preview si algo necesita llamar cross-origin directo). Con el rewrite same-origin de D-136/D-210 el browser casi no hace requests cross-origin a Render, pero el CORS es red de seguridad si algo llama directo al backend.
 
 **Consecuencias:** requiere redeploy del backend para que el fix del link de transferencia (D-211) y el CORS basado en `CORS_ORIGIN` tomen efecto.
+
+---
+
+## D-213 - Miniatura de la foto principal del vehículo en el listado de atenciones del taller
+
+**Fecha:** 2026-11-28 · **Estado:** ACCEPTED · **Tipo:** Product / API / Seguridad
+
+**Contexto:** la vista "Resumen" del taller necesita la miniatura de la foto principal del vehículo en "Atenciones recientes". El fallback del frontend a `GET /vehicles/:id/photos?signed=true` devuelve **403** en contexto WORKSHOP: ese endpoint corre en modo estricto (D-024 A1.4, D-048), sin membresía de taller. El 403 es correcto; la brecha es de contrato/proyecto, no de autorización.
+
+**Decisión:** `GET /api/care-episodes?signed=true` emite de forma **aditiva y opt-in** `data[].vehicle.primaryPhoto = { url, expiresAt } | null`. Se firma **una sola foto** del vehículo (primaria, o la más reciente; `orderBy isPrimary desc, createdAt desc`, `take: 1`), sin exponer `key`, `id`, `caption`, la galería, documentos ni adjuntos del episodio. Sin `?signed=true` el campo está **ausente** y el contrato F-023 queda intacto. La autoridad es el **episodio del workshop activo** (WorkshopOnlyGuard + `care-episode.list`), no el acceso genérico al vehículo. Aplica igual a `source='workshop'` y `source='owner'` con `workshopId` del contexto.
+
+**Razón:** preserva D-024 A1.4 y D-048 (`/vehicles/*` sigue estricto) y no adopta la semántica pendiente de D-019; reutiliza la proyección por episodio ya aceptada y reduce N requests firmadas del frontend a una sola por página.
+
+**Alternativas descartadas:** (B) usar `care_episode_attachments` (no es la foto principal del vehículo y puede contener más PII); (C) ampliar `assertVehicleAccess` en `/vehicles/*` (contradice D-024 A1.4 / D-048); (D) un endpoint derivado en `/workshops/:id` (duplica contrato y autorización).
+
+**Consecuencias:** sin migración, seed ni permisos nuevos. Hasta `limit` firmas por request (default 20, máx. 100) con TTL `SIGNED_URL_EXPIRES_SECONDS`; el consumidor debe refrescar antes del vencimiento y mantener el fallback `CarFront` si `primaryPhoto == null`. El frontend debe consumir `item.vehicle.primaryPhoto` en lugar de `vehicleApi.listPhotos` por fila. Esta decisión **no** modifica D-024 A1.4 ni resuelve D-019.
