@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { NotFoundException } from '../../../../common/exceptions/not-found.exception';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../../../../common/database/prisma.service';
@@ -37,12 +37,21 @@ export class CreateCareEpisodeHandler {
     // ── Branch must belong to the context workshop (RF-1) ──
     const branch = await this.prisma.workshopBranch.findFirst({
       where: { id: branchId, workshopId: command.workshopId },
-      select: { id: true, workshop: { select: { name: true } } },
+      select: {
+        id: true,
+        isActive: true,
+        workshop: { select: { name: true } },
+      },
     });
     if (!branch) {
       throw new ForbiddenException(
         'Branch does not belong to the context workshop',
       );
+    }
+    // Fail-closed: coherente con GET /workshops/:id, que sólo devuelve
+    // sucursales activas. Una sucursal dada de baja no puede usarse.
+    if (branch.isActive === false) {
+      throw new BadRequestException('Branch is not active');
     }
 
     // ── Appointment validation: optional but if present must match vehicle + workshop ──

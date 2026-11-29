@@ -108,6 +108,7 @@ export class CheckInHandler {
       select: {
         id: true,
         workshopId: true,
+        isActive: true,
         workshop: { select: { name: true } },
       },
     });
@@ -118,6 +119,11 @@ export class CheckInHandler {
       throw new ForbiddenException(
         'Branch does not belong to the context workshop',
       );
+    }
+    // Fail-closed: GET /workshops/:id sólo expone sucursales activas, así que
+    // una sucursal dada de baja no es destino válido para una atención.
+    if (branch.isActive === false) {
+      throw new BadRequestException('Branch is not active');
     }
 
     // ── Odómetro: valor XOR excepción completa ──
