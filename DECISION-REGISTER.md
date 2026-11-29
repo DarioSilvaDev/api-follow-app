@@ -5598,3 +5598,23 @@ quien trae el auto; política de retención/borrado de ese PII.
 **Alternativas descartadas:** (B) usar `care_episode_attachments` (no es la foto principal del vehículo y puede contener más PII); (C) ampliar `assertVehicleAccess` en `/vehicles/*` (contradice D-024 A1.4 / D-048); (D) un endpoint derivado en `/workshops/:id` (duplica contrato y autorización).
 
 **Consecuencias:** sin migración, seed ni permisos nuevos. Hasta `limit` firmas por request (default 20, máx. 100) con TTL `SIGNED_URL_EXPIRES_SECONDS`; el consumidor debe refrescar antes del vencimiento y mantener el fallback `CarFront` si `primaryPhoto == null`. El frontend debe consumir `item.vehicle.primaryPhoto` en lugar de `vehicleApi.listPhotos` por fila. Esta decisión **no** modifica D-024 A1.4 ni resuelve D-019.
+
+---
+
+## D-214 - CTAs de registro del taller condicionados a sucursales activas
+
+**Fecha:** 2026-11-29 · **Estado:** ACCEPTED · **Tipo:** Product / UX / API
+
+**Contexto:** en contexto WORKSHOP, "Nueva atención" y "Registrar servicio" llevaban a `/atenciones/nueva`, donde el submit se deshabilitaba con 0 sucursales — pero la explicación estaba oculta dentro de un acordeón cerrado y ningún CTA lo anticipaba. El backend exige `branchId` perteneciente al taller (`create-care-episode.handler.ts`, `check-in.handler.ts`) pero no validaba `isActive`, aunque `GET /workshops/:id` ya expone solo sucursales activas.
+
+**Decisión (confirmada por el usuario 2026-11-29):**
+
+1. El CTA bloqueado se **reemplaza**, no se deshabilita: con `workshop.branch.create` (solo `owner`, ver seed) pasa a "Agregar sucursal" (`/workshops/{id}?tab=sucursales`); sin ese permiso, a "Ver sucursales". El `<Link>` no se renderiza cuando la acción está bloqueada.
+2. Se **quita el chevrón** de "Registrar servicio" en `/workshops/{id}`: hoy no abre ningún menú. Un selector de sucursal que preseleccione `branchId` sería una feature nueva, fuera de este cambio.
+3. Desde `/atenciones/nueva`, la sucursal se agrega mediante un **diálogo inline** que reutiliza el formulario de alta, para no perder la patente ya buscada.
+
+**Reglas de producto:** el gate aplica solo a **registrar** atenciones. Ver atenciones, verificaciones y reclamos sigue funcionando con 0 sucursales. El alta del propietario (contexto PERSONAL, `source=owner`, `branchId: null`) **no** se condiciona. La fuente de verdad es `branches` de `GET /workshops/:id` (activas), nunca `_count.branches` (incluye inactivas). Estado derivado en la queryKey existente `["workshop", workshopId]`; sin banderas persistidas. Si la consulta falla, no se afirma que no hay sucursales y el CTA permanece navegable (el destino revalida). Sin `sessionStorage`: la sesión sigue 100% cookie httpOnly (D-001).
+
+**Backend (defensa en profundidad, sin contrato nuevo):** `POST /care-episodes` y `POST /care-episodes/check-in` rechazan con 400 `Branch is not active` si la sucursal existe y pertenece al contexto pero está dada de baja (`isActive === false` en el handler). Se mantiene 404 si no existe y 403 si es de otro taller. No se agrega permiso, endpoint, evento ni columna.
+
+**Consecuencias:** el copy es voseo ("necesitás", "agregá") y siempre dice "sucursales activas". Hay que actualizar los tours que referencian "Nueva atención"/"Registrar servicio". Queda pendiente (no resuelto aquí): listar/reactivar sucursales inactivas (BE-002) y validar unicidad de sede en backend (BE-003).
