@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { envs } from '../../config/envs';
+import { AuthorizationModule } from '../../common/authorization.module';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './controllers/auth.controller';
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
@@ -27,6 +28,9 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 @Module({
   imports: [
     UsersModule,
+    // Provee UserSessionCache, que JwtStrategy usa para no consultar la base
+    // en cada request autenticado.
+    AuthorizationModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.register({
       secret: envs.JWT_SECRET,

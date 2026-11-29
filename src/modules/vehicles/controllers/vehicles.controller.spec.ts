@@ -90,7 +90,10 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
   const getPhotoHandler = { execute: jest.fn() };
   const getDocumentHandler = { execute: jest.fn() };
   const correctVinHandler = { execute: jest.fn() };
-  const storage = { getSignedUrl: jest.fn() };
+  const storage = {
+    getSignedUrl: jest.fn(),
+    getSignedUrlInfo: jest.fn(),
+  };
 
   // Stubs for unused handler deps (not involved in D-048 or signed URLs)
   const stubHandler = { execute: jest.fn() };
@@ -135,7 +138,10 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
     );
     vehicleAccessService.assertOwnership.mockResolvedValue(undefined);
     vehicleAccessService.assertDealershipVehicleWrite.mockResolvedValue(true);
-    storage.getSignedUrl.mockResolvedValue('https://r2.example.com/signed');
+    storage.getSignedUrlInfo.mockResolvedValue({
+      url: 'https://r2.example.com/signed',
+      expiresAt: new Date(Date.now() + 3600 * 1000),
+    });
     controller = new VehiclesController(
       vehicleAccessService as unknown as VehicleAccessService,
       stubHandler as unknown as RegisterVehicleHandler,
@@ -843,7 +849,7 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
           createdAt: new Date('2025-01-01'),
         },
       ]);
-      expect(storage.getSignedUrl).not.toHaveBeenCalled();
+      expect(storage.getSignedUrlInfo).not.toHaveBeenCalled();
     });
 
     it('with ?signed=true → each item has url and expiresAt', async () => {
@@ -855,7 +861,7 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
         'true',
       )) as Array<PhotoResponseDto & { url: string; expiresAt: Date }>;
 
-      expect(storage.getSignedUrl).toHaveBeenCalledWith(
+      expect(storage.getSignedUrlInfo).toHaveBeenCalledWith(
         'vehicles/v-1/photos/abc.webp',
       );
       expect(result).toHaveLength(1);
@@ -888,7 +894,7 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
         'false',
       );
 
-      expect(storage.getSignedUrl).not.toHaveBeenCalled();
+      expect(storage.getSignedUrlInfo).not.toHaveBeenCalled();
       expect(result).toHaveLength(1);
       expect(result[0]).not.toHaveProperty('url');
       expect(result[0]).not.toHaveProperty('expiresAt');
@@ -909,11 +915,11 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
         'true',
       )) as Array<PhotoResponseDto & { url: string }>;
 
-      expect(storage.getSignedUrl).toHaveBeenCalledTimes(2);
-      expect(storage.getSignedUrl).toHaveBeenCalledWith(
+      expect(storage.getSignedUrlInfo).toHaveBeenCalledTimes(2);
+      expect(storage.getSignedUrlInfo).toHaveBeenCalledWith(
         'vehicles/v-1/photos/abc.webp',
       );
-      expect(storage.getSignedUrl).toHaveBeenCalledWith(
+      expect(storage.getSignedUrlInfo).toHaveBeenCalledWith(
         'vehicles/v-1/photos/def.webp',
       );
       expect(result).toHaveLength(2);
@@ -950,7 +956,7 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
           updatedAt: new Date('2025-06-01'),
         },
       ]);
-      expect(storage.getSignedUrl).not.toHaveBeenCalled();
+      expect(storage.getSignedUrlInfo).not.toHaveBeenCalled();
     });
 
     it('with ?signed=true → each item has url and urlExpiresAt (not expiresAt)', async () => {
@@ -962,7 +968,7 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
         'true',
       )) as Array<DocumentResponseDto & { url: string; urlExpiresAt: Date }>;
 
-      expect(storage.getSignedUrl).toHaveBeenCalledWith(
+      expect(storage.getSignedUrlInfo).toHaveBeenCalledWith(
         'vehicles/v-1/documents/doc.pdf',
       );
       expect(result).toHaveLength(1);
@@ -999,7 +1005,7 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
         'false',
       );
 
-      expect(storage.getSignedUrl).not.toHaveBeenCalled();
+      expect(storage.getSignedUrlInfo).not.toHaveBeenCalled();
       expect(result).toHaveLength(1);
       expect(result[0]).not.toHaveProperty('url');
       expect(result[0]).not.toHaveProperty('urlExpiresAt');
@@ -1055,7 +1061,7 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
       expect(result).toEqual(
         expect.objectContaining({ id: photoId, vehicleId }),
       );
-      expect(storage.getSignedUrl).not.toHaveBeenCalled();
+      expect(storage.getSignedUrlInfo).not.toHaveBeenCalled();
     });
 
     it('with ?signed=true → returns { url, expiresAt }', async () => {

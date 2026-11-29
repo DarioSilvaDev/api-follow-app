@@ -7,6 +7,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { PermissionCache } from '../../../../common/cache/permission-cache';
+import { UserSessionCache } from '../../../../common/cache/user-session-cache';
 import { UpdateUserStatusCommand } from './update-user-status.command';
 import { UserStatusChangedEvent } from '../../events/user-status-changed.event';
 import type { AuthenticatedUser } from '../../../../common/types/auth.types';
@@ -17,6 +18,7 @@ export class UpdateUserStatusHandler {
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionCache: PermissionCache,
+    private readonly userSessionCache: UserSessionCache,
   ) {}
 
   async execute(
@@ -48,6 +50,9 @@ export class UpdateUserStatusHandler {
     );
 
     this.permissionCache.invalidateUser(command.userId);
+    // El status viaja en la validación de sesión: sin esto una cuenta
+    // suspendida seguiría pasando JwtStrategy hasta que venza el TTL.
+    this.userSessionCache.invalidate(command.userId);
   }
 
   private async isSuperAdmin(userId: string): Promise<boolean> {

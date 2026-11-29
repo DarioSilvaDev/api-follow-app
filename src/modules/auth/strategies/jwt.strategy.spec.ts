@@ -1,5 +1,6 @@
 import { JwtStrategy } from './jwt.strategy';
 import { PrismaService } from '../../../common/database/prisma.service';
+import { UserSessionCache } from '../../../common/cache/user-session-cache';
 import {
   ImpersonationExpiredException,
   SessionExpiredException,
@@ -27,6 +28,7 @@ jest.mock('../../../config/envs', () => ({
  */
 describe('JwtStrategy — D-016 A1 impersonation expiration (real strategy)', () => {
   let strategy: JwtStrategy;
+  let userSessionCache: UserSessionCache;
   let prismaMock: {
     user: {
       findUnique: jest.Mock;
@@ -41,7 +43,13 @@ describe('JwtStrategy — D-016 A1 impersonation expiration (real strategy)', ()
         findUnique: jest.fn(),
       },
     };
-    strategy = new JwtStrategy(prismaMock as unknown as PrismaService);
+    // Caché real (no mock): el objetivo es probar que el segundo validate()
+    // no vuelve a consultar la base.
+    userSessionCache = new UserSessionCache();
+    strategy = new JwtStrategy(
+      prismaMock as unknown as PrismaService,
+      userSessionCache,
+    );
   });
 
   // ── Expiration behavior (ignoreExpiration: true, manual exp check) ──
@@ -162,5 +170,81 @@ describe('JwtStrategy — D-016 A1 impersonation expiration (real strategy)', ()
       strategy.validate({ sub: 'user-1', exp: pastEpoch }),
     ).rejects.toBeInstanceOf(SessionExpiredException);
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  // ── UserSessionCache: un solo lookup por usuario mientras el TTL viva ──
+
+  describe('UserSessionCache', () => {
+    const activeUser = {
+      id: 'user-1',
+      email: 'owner@example.com',
+      status: 'active',
+    };
+    const futureEpoch = () => nowEpochSeconds() + 3600;
+
+    it('sirve el segundo request desde la caché sin tocar la base', async () => {
+      prismaMock.user.findUnique.mockResolvedValue(activeUser);
+
+      const first = await strategy.validate({
+        sub: 'user-1',
+        exp: futureEpoch(),
+      });
+      const second = await strategy.validate({
+        sub: 'user-1',
+        exp: futureEpoch(),
+      });
+
+      expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(1);
+      expect(second).toEqual(first);
+    });
+
+    it('no cachea usuarios inactivos (la activación surte efecto al instante)', async () => {
+      prismaMock.user.findUnique.mockResolvedValue({
+        ...activeUser,
+        status: 'suspended',
+      });
+
+      await expect(
+        strategy.validate({ sub: 'user-1', exp: futureEpoch() }),
+      ).rejects.toBeInstanceOf(SessionExpiredException);
+
+      // Si se hubiera cacheado el estado no-activo, el segundo intento no
+      // consultaría la base y seguiría fallando con el estado viejo.
+      prismaMock.user.findUnique.mockResolvedValue(activeUser);
+      await expect(
+        strategy.validate({ sub: 'user-1', exp: futureEpoch() }),
+      ).resolves.toMatchObject({ id: 'user-1' });
+
+      expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(2);
+    });
+
+    it('no cachea usuarios inexistentes', async () => {
+      prismaMock.user.findUnique.mockResolvedValue(null);
+
+      await expect(
+        strategy.validate({ sub: 'ghost', exp: futureEpoch() }),
+      ).rejects.toBeInstanceOf(SessionExpiredException);
+      await expect(
+        strategy.validate({ sub: 'ghost', exp: futureEpoch() }),
+      ).rejects.toBeInstanceOf(SessionExpiredException);
+
+      expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(2);
+    });
+
+    it('invalidate() fuerza un nuevo lookup (camino de suspensión)', async () => {
+      prismaMock.user.findUnique.mockResolvedValue(activeUser);
+      await strategy.validate({ sub: 'user-1', exp: futureEpoch() });
+
+      userSessionCache.invalidate('user-1');
+
+      prismaMock.user.findUnique.mockResolvedValue({
+        ...activeUser,
+        status: 'suspended',
+      });
+      await expect(
+        strategy.validate({ sub: 'user-1', exp: futureEpoch() }),
+      ).rejects.toBeInstanceOf(SessionExpiredException);
+      expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(2);
+    });
   });
 });

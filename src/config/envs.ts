@@ -50,7 +50,6 @@ interface Ienvs {
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   R2_BUCKET?: string;
-  R2_PUBLIC_URL?: string;
   // B2_REGION: string;
   // B2_ENDPOINT?: string;
   // B2_KEY_ID?: string;
@@ -138,7 +137,6 @@ const schema = Joi.object({
   R2_ACCESS_KEY_ID: Joi.string().required(),
   R2_SECRET_ACCESS_KEY: Joi.string().required(),
   R2_BUCKET: Joi.string().required(),
-  R2_PUBLIC_URL: Joi.string().required(),
   // B2_REGION: Joi.string().required(),
   // B2_ENDPOINT: Joi.string().required(),
   // B2_KEY_ID: Joi.string().required(),

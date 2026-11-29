@@ -5,6 +5,10 @@ import { Request } from 'express';
 import { envs } from '../../../config/envs';
 import { PrismaService } from '../../../common/database/prisma.service';
 import {
+  SessionUser,
+  UserSessionCache,
+} from '../../../common/cache/user-session-cache';
+import {
   ImpersonationExpiredException,
   SessionExpiredException,
 } from '../../../common/exceptions/coded.exception';
@@ -24,7 +28,10 @@ interface JwtPayload {
  */
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly userSessionCache: UserSessionCache,
+  ) {
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
         ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -47,12 +54,8 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       }
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.sub },
-      select: { id: true, email: true, status: true },
-    });
-
-    if (!user || user.status !== 'active') {
+    const user = await this.resolveActiveUser(payload.sub);
+    if (!user) {
       throw new SessionExpiredException();
     }
 
@@ -62,5 +65,30 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       impersonated: payload.impersonated,
       impersonatedBy: payload.impersonatedBy,
     };
+  }
+
+  /**
+   * Resuelve el usuario de la sesión, sirviéndolo desde `UserSessionCache`
+   * cuando está caliente. Sólo las cuentas `active` se cachean: un usuario
+   * `pending` debe poder activarse por verify-email sin esperar un TTL, y una
+   * cuenta suspendida no debe quedar "pegada" como válida.
+   */
+  private async resolveActiveUser(userId: string): Promise<SessionUser | null> {
+    const cached = this.userSessionCache.get(userId);
+    if (cached) {
+      return cached.status === 'active' ? cached : null;
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, status: true },
+    });
+
+    if (!user || user.status !== 'active') {
+      return null;
+    }
+
+    this.userSessionCache.set(user);
+    return user;
   }
 }
