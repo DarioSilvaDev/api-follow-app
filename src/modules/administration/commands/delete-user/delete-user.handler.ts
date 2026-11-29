@@ -7,6 +7,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { PermissionCache } from '../../../../common/cache/permission-cache';
+import { UserSessionCache } from '../../../../common/cache/user-session-cache';
 import { DeleteUserCommand } from './delete-user.command';
 import { UserDeletedEvent } from '../../events/user-deleted.event';
 import type { AuthenticatedUser } from '../../../../common/types/auth.types';
@@ -17,6 +18,7 @@ export class DeleteUserHandler {
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionCache: PermissionCache,
+    private readonly userSessionCache: UserSessionCache,
   ) {}
 
   async execute(command: DeleteUserCommand, currentUser: AuthenticatedUser) {
@@ -57,6 +59,8 @@ export class DeleteUserHandler {
     );
 
     this.permissionCache.invalidateUser(command.userId);
+    // La cuenta eliminada no debe seguir validando sesión desde la caché.
+    this.userSessionCache.invalidate(command.userId);
   }
 
   private async isSuperAdmin(userId: string): Promise<boolean> {

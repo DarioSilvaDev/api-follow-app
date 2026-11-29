@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PermissionCache } from './cache/permission-cache';
+import { UserSessionCache } from './cache/user-session-cache';
 import { PermissionsGuard } from './guards/permissions.guard';
 import { WorkshopGuard } from './guards/workshop.guard';
 import { WorkshopOnlyGuard } from './guards/workshop-only.guard';
@@ -13,6 +14,7 @@ import { VehicleAccessService } from './authorization/vehicle-access.service';
  *
  * Exporta:
  * - PermissionCache: caché de permisos resueltos
+ * - UserSessionCache: caché del usuario de sesión que valida JwtStrategy
  * - PermissionsGuard: evalúa permisos del contexto activo (WORKSHOP / DEALERSHIP)
  * - WorkshopGuard: verifica membresía activa del taller
  * - WorkshopOnlyGuard: exige contexto WORKSHOP (D-024 Amendment 2)
@@ -27,6 +29,7 @@ import { VehicleAccessService } from './authorization/vehicle-access.service';
   imports: [ContextModule],
   providers: [
     PermissionCache,
+    UserSessionCache,
     PermissionsGuard,
     WorkshopGuard,
     WorkshopOnlyGuard,
@@ -36,6 +39,7 @@ import { VehicleAccessService } from './authorization/vehicle-access.service';
   ],
   exports: [
     PermissionCache,
+    UserSessionCache,
     PermissionsGuard,
     WorkshopGuard,
     WorkshopOnlyGuard,
