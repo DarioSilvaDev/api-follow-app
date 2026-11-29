@@ -88,7 +88,6 @@ import { CorrectVinCommand } from '../commands/correct-vin/correct-vin.command';
 import { CorrectVinHandler } from '../commands/correct-vin/correct-vin.handler';
 import { CorrectVinDto } from '../dto/correct-vin.dto';
 import { StorageR2Service } from '../../../common/storage/storage-r2.service';
-import { envs } from '../../../config/envs';
 import {
   ALLOWED_IMAGE_MIMES,
   ALLOWED_DOCUMENT_MIMES,
@@ -378,10 +377,8 @@ export class VehiclesController {
       return Promise.all(
         photos.map(async (p) => ({
           ...PhotoResponseDto.from(p),
-          url: await this.storage.getSignedUrl(p.key),
-          expiresAt: new Date(
-            Date.now() + envs.SIGNED_URL_EXPIRES_SECONDS * 1000,
-          ),
+          // expiresAt es el vencimiento REAL de la firma (puede venir de caché).
+          ...(await this.storage.getSignedUrlInfo(p.key)),
         })),
       );
     }
@@ -400,13 +397,7 @@ export class VehiclesController {
     await this.assertVehicleAccess(vehicleId, user, ctx);
     const photo = await this.getPhotoHandler.execute(vehicleId, photoId);
     if (signed === 'true') {
-      const url = await this.storage.getSignedUrl(photo.key);
-      return {
-        url,
-        expiresAt: new Date(
-          Date.now() + envs.SIGNED_URL_EXPIRES_SECONDS * 1000,
-        ),
-      };
+      return this.storage.getSignedUrlInfo(photo.key);
     }
     return PhotoResponseDto.from(photo);
   }
@@ -486,13 +477,15 @@ export class VehiclesController {
     const docs = await this.listDocumentsHandler.execute(id);
     if (signed === 'true') {
       return Promise.all(
-        docs.map(async (d) => ({
-          ...DocumentResponseDto.from(d),
-          url: await this.storage.getSignedUrl(d.key),
-          urlExpiresAt: new Date(
-            Date.now() + envs.SIGNED_URL_EXPIRES_SECONDS * 1000,
-          ),
-        })),
+        docs.map(async (d) => {
+          const { url, expiresAt } = await this.storage.getSignedUrlInfo(d.key);
+          return {
+            ...DocumentResponseDto.from(d),
+            url,
+            // El DTO de documento usa `urlExpiresAt`, no `expiresAt`.
+            urlExpiresAt: expiresAt,
+          };
+        }),
       );
     }
     return docs.map((d) => DocumentResponseDto.from(d));
@@ -510,13 +503,7 @@ export class VehiclesController {
     await this.assertVehicleAccess(vehicleId, user, ctx);
     const doc = await this.getDocumentHandler.execute(vehicleId, docId);
     if (signed === 'true') {
-      const url = await this.storage.getSignedUrl(doc.key);
-      return {
-        url,
-        expiresAt: new Date(
-          Date.now() + envs.SIGNED_URL_EXPIRES_SECONDS * 1000,
-        ),
-      };
+      return this.storage.getSignedUrlInfo(doc.key);
     }
     return DocumentResponseDto.from(doc);
   }
