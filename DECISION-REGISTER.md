@@ -3882,7 +3882,7 @@ Razón
 
 ## 1. Resultado del smoke test E2E (API viva, seed real, auth por cookies)
 
-**24/24 pasos HTTP OK + verificación DB read-only.** Usuarios del seed (`Seeder123!`): vendedor `user1@seeder.com`, comprador/persona `user3@seeder.com`, concesionaria Norte (`admin1@seeder.com`, owner).
+**24/24 pasos HTTP OK + verificación DB read-only.** Usuarios del seed (`[REDACTED]`): vendedor `user1@seeder.com`, comprador/persona `user3@seeder.com`, concesionaria Norte (`admin1@seeder.com`, owner).
 
 | Verificación | Resultado |
 |---|---|

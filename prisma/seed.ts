@@ -1120,7 +1120,13 @@ async function seedSystemRoles() {
 }
 
 async function seedUsers() {
-  const password = await bcrypt.hash('Seeder123!', 10);
+  const seedPassword = process.env.SEED_PASSWORD;
+  if (!seedPassword) {
+    throw new Error(
+      'SEED_PASSWORD environment variable is required to seed users',
+    );
+  }
+  const password = await bcrypt.hash(seedPassword, 10);
 
   // R1 (PM): el seed ya NO crea usuarios con rol system `admin` ni `support`.
   // Solo 1 super_admin (super@admin.com) + usuarios `user`. Los admin/support
@@ -2192,7 +2198,7 @@ async function seedUsers() {
   }
 
   const count = await prisma.user.count();
-  console.log(`  ✓ ${count} users seeded (password: Seeder123!)`);
+  console.log(`  ✓ ${count} users seeded`);
 }
 
 // Mapa code-de-taller → taxId, compartido entre seedWorkshops y
