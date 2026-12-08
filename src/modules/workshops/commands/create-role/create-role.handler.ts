@@ -1,16 +1,32 @@
 import {
-  Injectable,
   ConflictException,
+  Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import { PermissionCache } from '../../../../common/cache/permission-cache';
+import {
+  assertAllPermissionCodesResolved,
+  assertTenantAssignablePermissions,
+} from '../../../../common/authorization/tenant-role-permissions';
 import { CreateRoleCommand } from './create-role.command';
 
 @Injectable()
 export class CreateRoleHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly permissionCache: PermissionCache,
+  ) {}
 
   async execute(command: CreateRoleCommand) {
+    const workshop = await this.prisma.workshop.findUnique({
+      where: { id: command.workshopId },
+      select: { id: true },
+    });
+    if (!workshop) {
+      throw new NotFoundException('Workshop', command.workshopId);
+    }
+
     const existing = await this.prisma.workshopRole.findUnique({
       where: {
         workshopId_code: {
@@ -25,11 +41,18 @@ export class CreateRoleHandler {
       );
     }
 
-    const permissions = await this.prisma.permission.findMany({
-      where: { code: { in: command.dto.permissionCodes } },
-    });
+    const permissionCodes = [...new Set(command.dto.permissionCodes ?? [])];
+    const permissions =
+      permissionCodes.length > 0
+        ? await this.prisma.permission.findMany({
+            where: { code: { in: permissionCodes } },
+          })
+        : [];
 
-    return this.prisma.workshopRole.create({
+    assertAllPermissionCodesResolved(permissionCodes, permissions);
+    assertTenantAssignablePermissions(permissions);
+
+    const role = await this.prisma.workshopRole.create({
       data: {
         workshopId: command.workshopId,
         code: command.dto.code,
@@ -45,5 +68,8 @@ export class CreateRoleHandler {
       },
       include: { permissions: { include: { permission: true } } },
     });
+
+    this.permissionCache.clear();
+    return role;
   }
 }

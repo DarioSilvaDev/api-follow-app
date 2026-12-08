@@ -4,11 +4,19 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import { PermissionCache } from '../../../../common/cache/permission-cache';
+import {
+  assertAllPermissionCodesResolved,
+  assertTenantAssignablePermissions,
+} from '../../../../common/authorization/tenant-role-permissions';
 import { UpdateRoleCommand } from './update-role.command';
 
 @Injectable()
 export class UpdateRoleHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly permissionCache: PermissionCache,
+  ) {}
 
   async execute(command: UpdateRoleCommand) {
     const role = await this.prisma.workshopRole.findFirst({
@@ -28,14 +36,25 @@ export class UpdateRoleHandler {
     if (command.dto.priority !== undefined)
       data.priority = command.dto.priority;
 
-    return this.prisma.$transaction(async (tx) => {
-      if (command.dto.permissionCodes !== undefined) {
+    let permissions:
+      Array<{ id: string; code: string; module: string }> | undefined;
+    if (command.dto.permissionCodes !== undefined) {
+      const permissionCodes = [...new Set(command.dto.permissionCodes)];
+      permissions =
+        permissionCodes.length > 0
+          ? await this.prisma.permission.findMany({
+              where: { code: { in: permissionCodes } },
+            })
+          : [];
+
+      assertAllPermissionCodesResolved(permissionCodes, permissions);
+      assertTenantAssignablePermissions(permissions);
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (permissions !== undefined) {
         await tx.workshopRolePermission.deleteMany({
           where: { roleId: command.roleId },
-        });
-
-        const permissions = await tx.permission.findMany({
-          where: { code: { in: command.dto.permissionCodes } },
         });
 
         if (permissions.length > 0) {
@@ -54,5 +73,8 @@ export class UpdateRoleHandler {
         include: { permissions: { include: { permission: true } } },
       });
     });
+
+    this.permissionCache.clear();
+    return updated;
   }
 }
