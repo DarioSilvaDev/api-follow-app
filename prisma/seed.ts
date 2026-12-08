@@ -500,6 +500,13 @@ const permissions = [
   {
     module: 'admin',
     resource: 'workshops',
+    action: 'roles.manage',
+    code: 'admin.workshops.roles.manage',
+    description: 'Create, update and delete workshop roles',
+  },
+  {
+    module: 'admin',
+    resource: 'workshops',
     action: 'branches',
     code: 'admin.workshops.branches',
     description: 'Manage workshop branches and business hours',
@@ -569,6 +576,13 @@ const permissions = [
   },
   {
     module: 'admin',
+    resource: 'dealerships',
+    action: 'roles.manage',
+    code: 'admin.dealerships.roles.manage',
+    description: 'Create, update and delete dealership roles',
+  },
+  {
+    module: 'admin',
     resource: 'specialties',
     action: 'list',
     code: 'admin.specialties.list',
@@ -629,6 +643,27 @@ const permissions = [
     action: 'manage',
     code: 'admin.permissions.manage',
     description: 'Modify role permissions',
+  },
+  {
+    module: 'admin',
+    resource: 'permissions',
+    action: 'create',
+    code: 'admin.permissions.create',
+    description: 'Create permissions in the catalog',
+  },
+  {
+    module: 'admin',
+    resource: 'permissions',
+    action: 'update',
+    code: 'admin.permissions.update',
+    description: 'Update permissions in the catalog',
+  },
+  {
+    module: 'admin',
+    resource: 'permissions',
+    action: 'delete',
+    code: 'admin.permissions.delete',
+    description: 'Delete permissions from the catalog',
   },
   {
     module: 'admin',
@@ -5115,7 +5150,7 @@ async function seedVehicleClaimPermissions() {
  * desde la plataforma (`POST /api/admin/vehicle-claims/:id/revoke`).
  *
  * Autocontenido, igual que `seedVehicleClaimPermissions`
- * (`seedPermissions()`/`seedSystemRoles()` están desactivados en `main()`).
+ * (`seedPermissions()`/`seedSystemRoles()` están activos en `main()`).
  * Se linkea sólo a `super_admin` (espejo de
  * `systemRolePermissions.super_admin = permissions.map(p => p.code)`); en MVP
  * NO se asigna al system role `admin` ni a roles de taller (contrato
@@ -5160,7 +5195,7 @@ async function seedAdminVehicleClaimPermission() {
  * `/api/admin/dealerships/:id/members`.
  *
  * Autocontenido, igual que `seedAdminVehicleClaimPermission`
- * (`seedPermissions()`/`seedSystemRoles()` están desactivados en `main()`).
+ * (`seedPermissions()`/`seedSystemRoles()` están activos en `main()`).
  * Se linkea a `super_admin` y a `admin` (espejo de `admin.workshops.members`,
  * que ambos system roles poseen).
  */
@@ -5195,34 +5230,100 @@ async function seedAdminDealershipMembersPermission() {
   console.log('  ✓ admin.dealerships.members seeded (super_admin, admin)');
 }
 
+/**
+ * Permisos de gestión de roles de tenant y del catálogo de permisos desde el
+ * panel admin (`/api/admin/workshops/:id/roles`,
+ * `/api/admin/dealerships/:id/roles`, `/api/admin/permissions`).
+ *
+ * Por decisión de producto solo `super_admin` los posee: el rol `admin` NO los
+ * recibe. Autocontenido porque `seedPermissions()`/`seedSystemRoles()` están
+ * activos en `main()`.
+ */
+async function seedAdminRoleManagementPermissions() {
+  const definitions = [
+    {
+      module: 'admin',
+      resource: 'workshops',
+      action: 'roles.manage',
+      code: 'admin.workshops.roles.manage',
+      description: 'Create, update and delete workshop roles',
+    },
+    {
+      module: 'admin',
+      resource: 'dealerships',
+      action: 'roles.manage',
+      code: 'admin.dealerships.roles.manage',
+      description: 'Create, update and delete dealership roles',
+    },
+    {
+      module: 'admin',
+      resource: 'permissions',
+      action: 'create',
+      code: 'admin.permissions.create',
+      description: 'Create permissions in the catalog',
+    },
+    {
+      module: 'admin',
+      resource: 'permissions',
+      action: 'update',
+      code: 'admin.permissions.update',
+      description: 'Update permissions in the catalog',
+    },
+    {
+      module: 'admin',
+      resource: 'permissions',
+      action: 'delete',
+      code: 'admin.permissions.delete',
+      description: 'Delete permissions from the catalog',
+    },
+  ];
+
+  const superAdmin = await prisma.systemRole.findUnique({
+    where: { type: SystemRoleType.super_admin },
+  });
+
+  for (const definition of definitions) {
+    const permission = await prisma.permission.upsert({
+      where: { code: definition.code },
+      update: {},
+      create: definition,
+    });
+
+    if (superAdmin) {
+      await prisma.systemRolePermission.upsert({
+        where: {
+          roleId_permissionId: {
+            roleId: superAdmin.id,
+            permissionId: permission.id,
+          },
+        },
+        update: {},
+        create: { roleId: superAdmin.id, permissionId: permission.id },
+      });
+    }
+  }
+
+  console.log(
+    `  ✓ ${definitions.length} admin role-management permissions seeded (super_admin)`,
+  );
+}
+
 async function main() {
   console.log('\n🌱 Seeding database...\n');
 
-  // await seedPermissions();
-  // await seedSystemRoles();
+  await seedPermissions();
+  await seedSystemRoles();
 
   await seedVehicleModelsAndVersions();
+  await seedSpecialties();
   await seedServiceTypes();
+
+  // Permisos adicionales; ninguno crea talleres, concesionarias ni usuarios.
   await seedCareEpisodeClosePermission();
   await seedVehicleClaimPermissions();
   await seedAdminVehicleClaimPermission();
   await seedAdminDealershipMembersPermission();
-
-  //// await seedUsers();
-  //// await seedWorkshops();
-  //// await seedSystemWorkshopRolePermissions();
-  //// await seedDealerships();
-  //// await seedSystemDealershipRolePermissions();
-
-  // await seedSpecialties();
-
-  //// await seedWorkshopSpecialties();
-  //// await seedVehicles();
-  //// await seedTransfers();
-  //// await seedTransferEvents();
-  //// await seedOwnerships();
-  //// await seedMileages();
-  //// await seedCareEpisodes();
+  await seedAdminRoleManagementPermissions();
 
   console.log('\n✅ Seed completed successfully\n');
 }
