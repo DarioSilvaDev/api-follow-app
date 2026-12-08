@@ -128,6 +128,30 @@ import { ListRolesHandler as ListDealershipRolesHandler } from '../../dealership
 import { RevokeClaimCommand } from '../../vehicle-claims/commands/revoke-claim/revoke-claim.command';
 import { RevokeClaimHandler } from '../../vehicle-claims/commands/revoke-claim/revoke-claim.handler';
 import { RevokeClaimDto } from '../../vehicle-claims/dto/revoke-claim.dto';
+import { CreatePermissionDto } from '../dto/create-permission.dto';
+import { UpdatePermissionDto } from '../dto/update-permission.dto';
+import { CreatePermissionCommand } from '../commands/create-permission/create-permission.command';
+import { CreatePermissionHandler } from '../commands/create-permission/create-permission.handler';
+import { UpdatePermissionCommand } from '../commands/update-permission/update-permission.command';
+import { UpdatePermissionHandler } from '../commands/update-permission/update-permission.handler';
+import { DeletePermissionCommand } from '../commands/delete-permission/delete-permission.command';
+import { DeletePermissionHandler } from '../commands/delete-permission/delete-permission.handler';
+import { CreateRoleCommand as CreateWorkshopRoleCommand } from '../../workshops/commands/create-role/create-role.command';
+import { CreateRoleHandler as CreateWorkshopRoleHandler } from '../../workshops/commands/create-role/create-role.handler';
+import { UpdateRoleCommand as UpdateWorkshopRoleCommand } from '../../workshops/commands/update-role/update-role.command';
+import { UpdateRoleHandler as UpdateWorkshopRoleHandler } from '../../workshops/commands/update-role/update-role.handler';
+import { DeleteRoleCommand as DeleteWorkshopRoleCommand } from '../../workshops/commands/delete-role/delete-role.command';
+import { DeleteRoleHandler as DeleteWorkshopRoleHandler } from '../../workshops/commands/delete-role/delete-role.handler';
+import { CreateRoleDto as CreateWorkshopRoleDto } from '../../workshops/dto/create-role.dto';
+import { UpdateRoleDto as UpdateWorkshopRoleDto } from '../../workshops/dto/update-role.dto';
+import { CreateRoleCommand as CreateDealershipRoleCommand } from '../../dealerships/commands/create-role/create-role.command';
+import { CreateRoleHandler as CreateDealershipRoleHandler } from '../../dealerships/commands/create-role/create-role.handler';
+import { UpdateRoleCommand as UpdateDealershipRoleCommand } from '../../dealerships/commands/update-role/update-role.command';
+import { UpdateRoleHandler as UpdateDealershipRoleHandler } from '../../dealerships/commands/update-role/update-role.handler';
+import { DeleteRoleCommand as DeleteDealershipRoleCommand } from '../../dealerships/commands/delete-role/delete-role.command';
+import { DeleteRoleHandler as DeleteDealershipRoleHandler } from '../../dealerships/commands/delete-role/delete-role.handler';
+import { CreateRoleDto as CreateDealershipRoleDto } from '../../dealerships/dto/create-role.dto';
+import { UpdateRoleDto as UpdateDealershipRoleDto } from '../../dealerships/dto/update-role.dto';
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard)
@@ -179,6 +203,15 @@ export class AdministrationController {
     private readonly addDealershipMemberHandler: AddDealershipMemberHandler,
     private readonly updateDealershipMemberRoleHandler: UpdateDealershipMemberRoleHandler,
     private readonly removeDealershipMemberHandler: RemoveDealershipMemberHandler,
+    private readonly createPermissionHandler: CreatePermissionHandler,
+    private readonly updatePermissionHandler: UpdatePermissionHandler,
+    private readonly deletePermissionHandler: DeletePermissionHandler,
+    private readonly createWorkshopRoleHandler: CreateWorkshopRoleHandler,
+    private readonly updateWorkshopRoleHandler: UpdateWorkshopRoleHandler,
+    private readonly deleteWorkshopRoleHandler: DeleteWorkshopRoleHandler,
+    private readonly createDealershipRoleHandler: CreateDealershipRoleHandler,
+    private readonly updateDealershipRoleHandler: UpdateDealershipRoleHandler,
+    private readonly deleteDealershipRoleHandler: DeleteDealershipRoleHandler,
   ) {}
 
   @Post('roles/assign')
@@ -397,6 +430,43 @@ export class AdministrationController {
     return this.listWorkshopRolesHandler.execute(workshopId);
   }
 
+  @Post('workshops/:id/roles')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.workshops.roles.manage')
+  async createWorkshopRole(
+    @Param('id') workshopId: string,
+    @Body() dto: CreateWorkshopRoleDto,
+  ) {
+    return this.createWorkshopRoleHandler.execute(
+      new CreateWorkshopRoleCommand(workshopId, dto),
+    );
+  }
+
+  @Patch('workshops/:id/roles/:roleId')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.workshops.roles.manage')
+  async updateWorkshopRole(
+    @Param('id') workshopId: string,
+    @Param('roleId') roleId: string,
+    @Body() dto: UpdateWorkshopRoleDto,
+  ) {
+    return this.updateWorkshopRoleHandler.execute(
+      new UpdateWorkshopRoleCommand(workshopId, roleId, dto),
+    );
+  }
+
+  @Delete('workshops/:id/roles/:roleId')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.workshops.roles.manage')
+  async deleteWorkshopRole(
+    @Param('id') workshopId: string,
+    @Param('roleId') roleId: string,
+  ) {
+    await this.deleteWorkshopRoleHandler.execute(
+      new DeleteWorkshopRoleCommand(workshopId, roleId),
+    );
+  }
+
   @Post('workshops/:id/members')
   @UseGuards(PermissionsGuard)
   @Permissions('admin.workshops.members')
@@ -529,9 +599,39 @@ export class AdministrationController {
   @Get('permissions')
   @UseGuards(PermissionsGuard)
   @Permissions('admin.permissions.list')
-  async listPermissions() {
-    const perms = await this.listPermissionsHandler.execute();
+  async listPermissions(@Query('module') module?: string) {
+    const perms = await this.listPermissionsHandler.execute(module);
     return perms.map((p) => PermissionResponseDto.from(p));
+  }
+
+  @Post('permissions')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.permissions.create')
+  async createPermission(@Body() dto: CreatePermissionDto) {
+    const permission = await this.createPermissionHandler.execute(
+      new CreatePermissionCommand(dto),
+    );
+    return PermissionResponseDto.from(permission);
+  }
+
+  @Patch('permissions/:id')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.permissions.update')
+  async updatePermission(
+    @Param('id') id: string,
+    @Body() dto: UpdatePermissionDto,
+  ) {
+    const permission = await this.updatePermissionHandler.execute(
+      new UpdatePermissionCommand(id, dto),
+    );
+    return PermissionResponseDto.from(permission);
+  }
+
+  @Delete('permissions/:id')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.permissions.delete')
+  async deletePermission(@Param('id') id: string) {
+    await this.deletePermissionHandler.execute(new DeletePermissionCommand(id));
   }
 
   @Get('roles')
@@ -707,6 +807,43 @@ export class AdministrationController {
   @Permissions('admin.dealerships.members')
   async listDealershipRoles(@Param('id') dealershipId: string) {
     return this.listDealershipRolesHandler.execute(dealershipId);
+  }
+
+  @Post('dealerships/:id/roles')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.dealerships.roles.manage')
+  async createDealershipRole(
+    @Param('id') dealershipId: string,
+    @Body() dto: CreateDealershipRoleDto,
+  ) {
+    return this.createDealershipRoleHandler.execute(
+      new CreateDealershipRoleCommand(dealershipId, dto),
+    );
+  }
+
+  @Patch('dealerships/:id/roles/:roleId')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.dealerships.roles.manage')
+  async updateDealershipRole(
+    @Param('id') dealershipId: string,
+    @Param('roleId') roleId: string,
+    @Body() dto: UpdateDealershipRoleDto,
+  ) {
+    return this.updateDealershipRoleHandler.execute(
+      new UpdateDealershipRoleCommand(dealershipId, roleId, dto),
+    );
+  }
+
+  @Delete('dealerships/:id/roles/:roleId')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.dealerships.roles.manage')
+  async deleteDealershipRole(
+    @Param('id') dealershipId: string,
+    @Param('roleId') roleId: string,
+  ) {
+    await this.deleteDealershipRoleHandler.execute(
+      new DeleteDealershipRoleCommand(dealershipId, roleId),
+    );
   }
 
   @Post('dealerships/:id/members')
