@@ -217,6 +217,7 @@ export class ListCareEpisodesHandler {
             },
           },
         },
+        branch: { select: { workshopId: true, name: true } },
       },
     });
 
