@@ -131,6 +131,20 @@ const permissions = [
   },
   {
     module: 'workshop',
+    resource: 'specialties',
+    action: 'list',
+    code: 'workshop.specialties.list',
+    description: 'List workshop specialties',
+  },
+  {
+    module: 'workshop',
+    resource: 'roles',
+    action: 'list',
+    code: 'workshop.roles.list',
+    description: 'List workshop roles',
+  },
+  {
+    module: 'workshop',
     resource: 'roles',
     action: 'create',
     code: 'workshop.roles.create',
@@ -232,6 +246,20 @@ const permissions = [
   {
     module: 'member',
     resource: 'member',
+    action: 'list',
+    code: 'member.list',
+    description: 'List workshop members',
+  },
+  {
+    module: 'member',
+    resource: 'invitation',
+    action: 'list',
+    code: 'member.invitation.list',
+    description: 'List workshop invitations',
+  },
+  {
+    module: 'member',
+    resource: 'member',
     action: 'invite',
     code: 'member.invite',
     description: 'Invite new members',
@@ -271,6 +299,20 @@ const permissions = [
     action: 'cancel',
     code: 'appointment.cancel',
     description: 'Cancel appointments',
+  },
+  {
+    module: 'appointment',
+    resource: 'appointment',
+    action: 'list',
+    code: 'appointment.list',
+    description: 'List appointments',
+  },
+  {
+    module: 'appointment',
+    resource: 'appointment',
+    action: 'read',
+    code: 'appointment.read',
+    description: 'Read appointment details',
   },
 
   {
@@ -334,6 +376,13 @@ const permissions = [
   {
     module: 'care-episode',
     resource: 'care-episode',
+    action: 'detail.read',
+    code: 'care-episode.detail.read',
+    description: 'Read care episode details',
+  },
+  {
+    module: 'care-episode',
+    resource: 'care-episode',
     action: 'close',
     code: 'care-episode.close',
     description: 'Close care episodes (workshop check-out)',
@@ -374,6 +423,20 @@ const permissions = [
     action: 'create',
     code: 'workorder.create',
     description: 'Create work orders',
+  },
+  {
+    module: 'workorder',
+    resource: 'workorder',
+    action: 'list',
+    code: 'workorder.list',
+    description: 'List work orders',
+  },
+  {
+    module: 'workorder',
+    resource: 'workorder',
+    action: 'read',
+    code: 'workorder.read',
+    description: 'Read work order details',
   },
   {
     module: 'workorder',
@@ -866,22 +929,30 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'member.invite',
     'member.role.update',
     'member.remove',
+    'member.list',
+    'member.invitation.list',
     // workshop
     'workshop.update',
     'workshop.branch.create',
     'workshop.hours.set',
     'workshop.specialties.manage',
+    'workshop.specialties.list',
     'workshop.roles.create',
     'workshop.roles.update',
     'workshop.roles.delete',
+    'workshop.roles.list',
     // appointments
     'appointment.create',
     'appointment.update',
     'appointment.cancel',
+    'appointment.list',
+    'appointment.read',
     // work orders
     'workorder.create',
     'workorder.close',
     'workorder.item.add',
+    'workorder.list',
+    'workorder.read',
     // estimates
     'estimate.create',
     'estimate.approve',
@@ -896,11 +967,11 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'care-episode.attach',
     // care episodes (workshop listing — F-023)
     'care-episode.list',
+    'care-episode.detail.read',
     // care episodes (check-out / close)
     'care-episode.close',
     // history
     'history.view',
-    'history.share',
     // vehicle claim (reclamo del propietario)
     'vehicle-claim.create',
     'vehicle-claim.list',
@@ -908,10 +979,13 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'vehicle-claim.revoke',
   ],
   mechanic: [
-    'appointment.create',
+    'appointment.list',
+    'appointment.read',
     'workorder.create',
     'workorder.close',
     'workorder.item.add',
+    'workorder.list',
+    'workorder.read',
     'estimate.create',
     'estimate.approve',
     'estimate.convert',
@@ -921,6 +995,7 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'care-episode.attach',
     // care episodes (workshop listing — F-023; NO employee, fuera de alcance MVP)
     'care-episode.list',
+    'care-episode.detail.read',
     // care episodes (check-out / close)
     'care-episode.close',
     'history.view',
@@ -930,12 +1005,14 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
   ],
   employee: [
     'appointment.create',
-    'history.view',
     'appointment.update',
     'appointment.cancel',
-    // care episodes (check-out / close — decisión 2026-11-17: cualquier
-    // miembro activo del taller puede cerrar una atención)
-    'care-episode.close',
+    'appointment.list',
+    'appointment.read',
+    'history.view',
+    'care-episode.create',
+    'care-episode.list',
+    'care-episode.detail.read',
   ],
 };
 
@@ -5319,7 +5396,7 @@ async function main() {
   await seedServiceTypes();
 
   // Permisos adicionales; ninguno crea talleres, concesionarias ni usuarios.
-  await seedCareEpisodeClosePermission();
+  await seedSystemWorkshopRolePermissions();
   await seedVehicleClaimPermissions();
   await seedAdminVehicleClaimPermission();
   await seedAdminDealershipMembersPermission();

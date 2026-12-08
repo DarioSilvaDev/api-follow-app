@@ -25,22 +25,30 @@ export const WORKSHOP_ROLE_PERMISSIONS: Record<string, string[]> = {
     'member.invite',
     'member.role.update',
     'member.remove',
+    'member.list',
+    'member.invitation.list',
     // workshop
     'workshop.update',
     'workshop.branch.create',
     'workshop.hours.set',
     'workshop.specialties.manage',
+    'workshop.specialties.list',
     'workshop.roles.create',
     'workshop.roles.update',
     'workshop.roles.delete',
+    'workshop.roles.list',
     // appointments
     'appointment.create',
     'appointment.update',
     'appointment.cancel',
+    'appointment.list',
+    'appointment.read',
     // work orders
     'workorder.create',
     'workorder.close',
     'workorder.item.add',
+    'workorder.list',
+    'workorder.read',
     // estimates
     'estimate.create',
     'estimate.approve',
@@ -53,11 +61,11 @@ export const WORKSHOP_ROLE_PERMISSIONS: Record<string, string[]> = {
     'care-episode.attach',
     // care episodes (workshop listing — F-023)
     'care-episode.list',
+    'care-episode.detail.read',
     // care episodes (check-out / close)
     'care-episode.close',
     // history
     'history.view',
-    'history.share',
     // vehicle claim (reclamo del propietario)
     'vehicle-claim.create',
     'vehicle-claim.list',
@@ -65,10 +73,13 @@ export const WORKSHOP_ROLE_PERMISSIONS: Record<string, string[]> = {
     'vehicle-claim.revoke',
   ],
   mechanic: [
-    'appointment.create',
+    'appointment.list',
+    'appointment.read',
     'workorder.create',
     'workorder.close',
     'workorder.item.add',
+    'workorder.list',
+    'workorder.read',
     'estimate.create',
     'estimate.approve',
     'estimate.convert',
@@ -78,6 +89,7 @@ export const WORKSHOP_ROLE_PERMISSIONS: Record<string, string[]> = {
     'care-episode.attach',
     // care episodes (workshop listing — F-023; NO employee, fuera de alcance MVP)
     'care-episode.list',
+    'care-episode.detail.read',
     // care episodes (check-out / close)
     'care-episode.close',
     'history.view',
@@ -91,10 +103,13 @@ export const WORKSHOP_ROLE_PERMISSIONS: Record<string, string[]> = {
   // el seed `systemWorkshopRolePermissions` es el espejo y usa `upsert`.
   employee: [
     'appointment.create',
-    'history.view',
     'appointment.update',
     'appointment.cancel',
-    // D-208 (2026-11-17): cualquier miembro activo del taller puede cerrar.
-    'care-episode.close',
+    'appointment.list',
+    'appointment.read',
+    'history.view',
+    'care-episode.create',
+    'care-episode.list',
+    'care-episode.detail.read',
   ],
 };
