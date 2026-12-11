@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { EmailMessageStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { Resend } from 'resend';
 import type { CreateEmailRequestOptions } from 'resend';
@@ -7,6 +8,10 @@ import type { Transporter } from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 import { envs } from '../../config/envs';
 import { maskEmail } from './mask-email';
+import {
+  EMAIL_MESSAGE_REPOSITORY,
+  EmailMessageRepository,
+} from './email-message.repository';
 import {
   MAIL_TEMPLATES,
   MailContext,
@@ -167,7 +172,10 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
   private readonly provider: 'resend' | 'nodemailer' | 'mock';
 
-  constructor() {
+  constructor(
+    @Inject(EMAIL_MESSAGE_REPOSITORY)
+    private readonly emailMessages: EmailMessageRepository,
+  ) {
     this.provider =
       envs.MAIL_PROVIDER || (envs.RESEND_API_KEY ? 'resend' : 'mock');
 
@@ -321,7 +329,30 @@ export class MailService {
     context: MailContext = {},
   ): Promise<MailSendResult> {
     const recipient = this.mask(options.to);
+    const result = await this.deliver(template, options, context, recipient);
+    // TL-9: el registro es observabilidad, nunca parte del contrato: se
+    // persiste después del envío y `recordDelivery` no puede lanzar.
+    await this.recordDelivery(
+      template,
+      recipient,
+      result,
+      context,
+      result.ok ? result.messageId : undefined,
+    );
+    return result;
+  }
 
+  /**
+   * Envío propiamente dicho (retry, idempotencia y clasificación). Separado de
+   * `send()` para que TODA salida pase por el mismo punto de persistencia sin
+   * duplicar el registro en cada `return`.
+   */
+  private async deliver(
+    template: MailTemplate,
+    options: MailOptions,
+    context: MailContext,
+    recipient: string,
+  ): Promise<MailSendResult> {
     if (this.provider === 'mock') {
       this.logger.warn(
         `Mail not sent (mock provider) (template=${template}, recipient=${recipient})`,
@@ -517,6 +548,72 @@ export class MailService {
       permanent: false,
       attempts: maxAttempts,
     };
+  }
+
+  /**
+   * TL-9: registra el envío lógico en `EmailMessage` sin tocar su resultado.
+   *
+   * Estados:
+   * - éxito → `accepted` con el `providerMessageId` (o null si el proveedor no
+   *   devolvió id);
+   * - fallo con id del proveedor → `provider_failed` (el webhook puede
+   *   correlacionarlo);
+   * - fallo sin id → `send_failed`.
+   *
+   * El proveedor `mock` no se persiste (TL-9): llenaría dev/test de fallos
+   * artificiales. Un fallo de DB se loguea con metadatos seguros y se ignora:
+   * nunca cambia el `MailSendResult` ni lanza (D-109).
+   */
+  private async recordDelivery(
+    template: MailTemplate,
+    recipient: string,
+    result: MailSendResult,
+    context: MailContext,
+    providerMessageId?: string,
+  ): Promise<void> {
+    const provider = this.provider;
+    if (provider === 'mock') {
+      return;
+    }
+
+    const hasProviderId = providerMessageId !== undefined;
+    const status: EmailMessageStatus = result.ok
+      ? EmailMessageStatus.accepted
+      : hasProviderId
+        ? EmailMessageStatus.provider_failed
+        : EmailMessageStatus.send_failed;
+
+    try {
+      await this.emailMessages.persist({
+        provider,
+        providerMessageId: providerMessageId ?? null,
+        template,
+        recipientMasked: recipient,
+        status,
+        attempts: result.attempts,
+        errorCode: result.ok ? null : result.code,
+        permanent: result.ok ? false : result.permanent,
+        userId: context.userId ?? null,
+        workshopId: context.workshopId ?? null,
+        dealershipId: context.dealershipId ?? null,
+        invitationId: context.invitationId ?? null,
+        vehicleId: context.vehicleId ?? null,
+        claimInviteId: context.inviteId ?? null,
+        careEpisodeId: context.careEpisodeId ?? null,
+      });
+    } catch (error) {
+      // Solo metadatos: ni el email completo ni el mensaje crudo de Prisma
+      // (que podría citar valores de la fila) van al log.
+      const code =
+        error !== null && typeof error === 'object' && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : error instanceof Error
+            ? error.name
+            : 'UNKNOWN';
+      this.logger.warn(
+        `EmailMessage persistence failed (template=${template}, recipient=${recipient}, code=${code})`,
+      );
+    }
   }
 
   /** NUNCA incluye el token de ningún tipo (invitación, verificación, reset). */
@@ -1090,7 +1187,13 @@ export class MailService {
         }
       `,
       },
-      context,
+      // TL-9: contexto del envío; el careEpisodeId se agrega solo si existe.
+      {
+        ...(context ?? {}),
+        ...(params.careEpisodeId
+          ? { careEpisodeId: params.careEpisodeId }
+          : {}),
+      },
     );
   }
 
@@ -1270,7 +1373,9 @@ export class MailService {
         <p><a href="${recordUrl}" style="display:inline-block;padding:10px 18px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:6px;">Ver el registro</a></p>
       `,
       },
-      context,
+      // TL-9: el careEpisodeId ya está en los params y se persiste como
+      // contexto del envío (no viaja al mail ni a los logs).
+      { ...(context ?? {}), careEpisodeId: params.careEpisodeId },
     );
   }
 }

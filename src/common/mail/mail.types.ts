@@ -100,4 +100,6 @@ export interface MailContext {
   vehicleId?: string;
   /** C-4: correlación de los mails de reclamo. Nunca transporta token ni hash. */
   inviteId?: string;
+  /** TL-9: atención que originó el mail, cuando existe. */
+  careEpisodeId?: string;
 }
