@@ -6,6 +6,7 @@ import {
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { CreateModelCommand } from './create-model.command';
 import { ModelResponseDto } from '../../dto/model-response.dto';
+import { CatalogCache } from '../../../../common/cache/catalog-cache';
 
 function slugify(text: string): string {
   return text
@@ -17,7 +18,10 @@ function slugify(text: string): string {
 
 @Injectable()
 export class CreateModelHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly catalog: CatalogCache,
+  ) {}
 
   async execute(command: CreateModelCommand): Promise<ModelResponseDto> {
     const { brandId, name, isActive } = command.dto;
@@ -43,6 +47,7 @@ export class CreateModelHandler {
       data: { brandId, name, slug, isActive: isActive ?? true },
     });
 
+    this.catalog.invalidate('catalog:vehicle:');
     return ModelResponseDto.from(model);
   }
 }

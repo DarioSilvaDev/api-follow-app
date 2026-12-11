@@ -2,10 +2,14 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { CreateVersionCommand } from './create-version.command';
 import { VersionResponseDto } from '../../dto/version-response.dto';
+import { CatalogCache } from '../../../../common/cache/catalog-cache';
 
 @Injectable()
 export class CreateVersionHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly catalog: CatalogCache,
+  ) {}
 
   async execute(command: CreateVersionCommand): Promise<VersionResponseDto> {
     const dto = command.dto;
@@ -33,6 +37,7 @@ export class CreateVersionHandler {
       },
     });
 
+    this.catalog.invalidate('catalog:vehicle:');
     return VersionResponseDto.from(version);
   }
 }
