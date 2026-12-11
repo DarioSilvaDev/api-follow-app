@@ -5,6 +5,7 @@ export class CreateRoleCommand extends BaseCommand {
   constructor(
     public readonly workshopId: string,
     public readonly dto: CreateRoleDto,
+    public readonly actorUserId: string | null = null,
   ) {
     super();
   }

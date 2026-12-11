@@ -5,10 +5,9 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { PrismaService } from '../database/prisma.service';
-import { PermissionCache } from '../cache/permission-cache';
+import { PermissionResolver } from '../authorization/permission-resolver.service';
 import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
-import { AuthenticatedUser, ResolvedPermissions } from '../types/auth.types';
+import { AuthenticatedUser } from '../types/auth.types';
 import { CurrentContext } from '../context/interfaces/current-context.interface';
 
 /**
@@ -24,6 +23,9 @@ import { CurrentContext } from '../context/interfaces/current-context.interface'
  *   activo de la concesionaria.
  * - Sin scope: system roles (super_admin bypass + rol 'user').
  *
+ * La resolución de permisos es compartida con ConditionalPermissionsGuard
+ * mediante `PermissionResolver` (misma caché, misma regla de miembro activo).
+ *
  * @see ADR-002 -- Active Context
  * @see ADR-003 -- Authorization & Permission Engine
  */
@@ -31,8 +33,7 @@ import { CurrentContext } from '../context/interfaces/current-context.interface'
 export class PermissionsGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    private readonly prisma: PrismaService,
-    private readonly permissionCache: PermissionCache,
+    private readonly permissionResolver: PermissionResolver,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -55,13 +56,7 @@ export class PermissionsGuard implements CanActivate {
     const ctx: CurrentContext | undefined = request.context;
     const scope = this.resolveScope(ctx, request.params);
 
-    const cacheKey = scope.dealershipId
-      ? `${user.id}:dealership:${scope.dealershipId}`
-      : scope.workshopId
-        ? `${user.id}:${scope.workshopId}`
-        : user.id;
-
-    const effective = await this.loadPermissions(user.id, scope, cacheKey);
+    const effective = await this.permissionResolver.resolve(user.id, scope);
 
     if (effective.systemRoles.includes('super_admin')) {
       return true;
@@ -93,82 +88,5 @@ export class PermissionsGuard implements CanActivate {
     }
     // Fallback de compatibilidad (endpoints legacy sin ContextGuard)
     return { workshopId: params?.id };
-  }
-
-  private async loadPermissions(
-    userId: string,
-    scope: { dealershipId?: string; workshopId?: string },
-    cacheKey: string,
-  ): Promise<ResolvedPermissions> {
-    const cached = this.permissionCache.get(cacheKey);
-    if (cached) return cached;
-
-    const systemAssignments = await this.prisma.systemRoleAssignment.findMany({
-      where: { userId },
-      include: {
-        role: {
-          include: {
-            permissions: {
-              include: { permission: true },
-            },
-          },
-        },
-      },
-    });
-
-    const systemRoles = systemAssignments.map((a) => a.role.type);
-    const permissions = new Set<string>();
-
-    for (const assignment of systemAssignments) {
-      for (const rp of assignment.role.permissions) {
-        permissions.add(rp.permission.code);
-      }
-    }
-
-    if (scope.dealershipId) {
-      const member = await this.prisma.dealershipMember.findUnique({
-        where: {
-          dealershipId_userId: { dealershipId: scope.dealershipId, userId },
-        },
-        include: {
-          role: {
-            include: {
-              permissions: {
-                include: { permission: true },
-              },
-            },
-          },
-        },
-      });
-
-      if (member) {
-        for (const rp of member.role.permissions) {
-          permissions.add(rp.permission.code);
-        }
-      }
-    } else if (scope.workshopId) {
-      const member = await this.prisma.workshopMember.findUnique({
-        where: { workshopId_userId: { workshopId: scope.workshopId, userId } },
-        include: {
-          role: {
-            include: {
-              permissions: {
-                include: { permission: true },
-              },
-            },
-          },
-        },
-      });
-
-      if (member) {
-        for (const rp of member.role.permissions) {
-          permissions.add(rp.permission.code);
-        }
-      }
-    }
-
-    const result: ResolvedPermissions = { systemRoles, permissions };
-    this.permissionCache.set(cacheKey, result);
-    return result;
   }
 }

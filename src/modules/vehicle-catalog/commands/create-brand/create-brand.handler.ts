@@ -2,6 +2,7 @@ import { Injectable, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { CreateBrandCommand } from './create-brand.command';
 import { BrandResponseDto } from '../../dto/brand-response.dto';
+import { CatalogCache } from '../../../../common/cache/catalog-cache';
 
 function slugify(text: string): string {
   return text
@@ -13,7 +14,10 @@ function slugify(text: string): string {
 
 @Injectable()
 export class CreateBrandHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly catalog: CatalogCache,
+  ) {}
 
   async execute(command: CreateBrandCommand): Promise<BrandResponseDto> {
     const { name, logoUrl, isActive } = command.dto;
@@ -35,6 +39,7 @@ export class CreateBrandHandler {
       },
     });
 
+    this.catalog.invalidate('catalog:vehicle:');
     return BrandResponseDto.from(brand);
   }
 }

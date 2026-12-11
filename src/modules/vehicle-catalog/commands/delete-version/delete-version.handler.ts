@@ -5,10 +5,14 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { DeleteVersionCommand } from './delete-version.command';
+import { CatalogCache } from '../../../../common/cache/catalog-cache';
 
 @Injectable()
 export class DeleteVersionHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly catalog: CatalogCache,
+  ) {}
 
   async execute(command: DeleteVersionCommand): Promise<void> {
     const { id } = command;
@@ -27,5 +31,6 @@ export class DeleteVersionHandler {
     }
 
     await this.prisma.vehicleVersion.delete({ where: { id } });
+    this.catalog.invalidate('catalog:vehicle:');
   }
 }

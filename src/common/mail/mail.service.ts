@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { EmailMessageStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { Resend } from 'resend';
 import type { CreateEmailRequestOptions } from 'resend';
@@ -7,6 +8,10 @@ import type { Transporter } from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 import { envs } from '../../config/envs';
 import { maskEmail } from './mask-email';
+import {
+  EMAIL_MESSAGE_REPOSITORY,
+  EmailMessageRepository,
+} from './email-message.repository';
 import {
   MAIL_TEMPLATES,
   MailContext,
@@ -57,6 +62,41 @@ const PERMANENT_ERROR_NAMES = new Set([
   'invalid_idempotency_key',
   'invalid_idempotent_request',
 ]);
+
+/**
+ * Largo máximo del mensaje del proveedor que se escribe en el log.
+ * Un rechazo de Resend puede traer un payload o un stack largo: el detalle
+ * útil está al principio y la línea no debe inflarse.
+ */
+const MAX_LOGGED_ERROR_DETAIL = 200;
+
+/**
+ * Mensaje del proveedor listo para loguear: sin caracteres de control, sin
+ * API keys y con los emails enmascarados (misma regla de PII que el
+ * `recipient`). Sin esto, un `validation_error` solo dice el código y no el
+ * motivo (dominio no verificado, from inválido, etc.).
+ */
+function describeProviderError(error: unknown): string {
+  const record =
+    typeof error === 'object' && error !== null
+      ? (error as { message?: unknown; name?: unknown })
+      : {};
+  const rawMessage =
+    typeof record.message === 'string' ? record.message.trim() : '';
+  const rawName = typeof record.name === 'string' ? record.name.trim() : '';
+  const raw = rawMessage || rawName || 'unknown';
+
+  const sanitized = raw
+    .replace(/\p{Cc}|\p{Cf}|\u2028|\u2029/gu, ' ')
+    .replace(/\bre_[A-Za-z0-9_-]+\b/g, 're_[REDACTED]')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, maskEmail)
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return sanitized.length > MAX_LOGGED_ERROR_DETAIL
+    ? `${sanitized.slice(0, MAX_LOGGED_ERROR_DETAIL)}…`
+    : sanitized;
+}
 
 /** Nombres de error de Resend que un reintento posterior puede resolver. */
 const TRANSIENT_ERROR_NAMES = new Set([
@@ -132,7 +172,10 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
   private readonly provider: 'resend' | 'nodemailer' | 'mock';
 
-  constructor() {
+  constructor(
+    @Inject(EMAIL_MESSAGE_REPOSITORY)
+    private readonly emailMessages: EmailMessageRepository,
+  ) {
     this.provider =
       envs.MAIL_PROVIDER || (envs.RESEND_API_KEY ? 'resend' : 'mock');
 
@@ -286,7 +329,30 @@ export class MailService {
     context: MailContext = {},
   ): Promise<MailSendResult> {
     const recipient = this.mask(options.to);
+    const result = await this.deliver(template, options, context, recipient);
+    // TL-9: el registro es observabilidad, nunca parte del contrato: se
+    // persiste después del envío y `recordDelivery` no puede lanzar.
+    await this.recordDelivery(
+      template,
+      recipient,
+      result,
+      context,
+      result.ok ? result.messageId : undefined,
+    );
+    return result;
+  }
 
+  /**
+   * Envío propiamente dicho (retry, idempotencia y clasificación). Separado de
+   * `send()` para que TODA salida pase por el mismo punto de persistencia sin
+   * duplicar el registro en cada `return`.
+   */
+  private async deliver(
+    template: MailTemplate,
+    options: MailOptions,
+    context: MailContext,
+    recipient: string,
+  ): Promise<MailSendResult> {
     if (this.provider === 'mock') {
       this.logger.warn(
         `Mail not sent (mock provider) (template=${template}, recipient=${recipient})`,
@@ -418,17 +484,22 @@ export class MailService {
           throw new Error('MAIL_PROVIDER_UNSUPPORTED');
         }
       } catch (error) {
-        const { code, permanent } = this.classify(
-          // Si abortamos nosotros, el SDK ya devolvió un `application_error`
-          // genérico; se lo reemplaza por el nuestro, que es preciso.
-          controller.signal.aborted ? { name: 'TimeoutError' } : error,
-        );
+        // Si abortamos nosotros, el SDK ya devolvió un `application_error`
+        // genérico; se lo reemplaza por el nuestro, que es preciso.
+        const classified = controller.signal.aborted
+          ? { name: 'TimeoutError' }
+          : error;
+        const { code, permanent } = this.classify(classified);
+        // Mensaje saneado del proveedor: es lo que permite diagnosticar un
+        // rechazo permanente (dominio no verificado, from inválido, key
+        // restringida) sin volver a desplegar.
+        const detail = describeProviderError(classified);
 
         if (permanent) {
           // Credenciales, remitente, payload o cuota: insistir no cambia el
           // resultado (D-113).
           this.logger.error(
-            `Mail rejected permanently (template=${template}, recipient=${recipient}, code=${code}, attempts=${attempt}, ${this.correlation(context)})`,
+            `Mail rejected permanently (template=${template}, recipient=${recipient}, code=${code}, detail="${detail}", attempts=${attempt}, ${this.correlation(context)})`,
           );
           return {
             ok: false,
@@ -453,7 +524,7 @@ export class MailService {
         }
 
         this.logger.error(
-          `Mail failed after retries (template=${template}, recipient=${recipient}, code=${code}, attempts=${attempt}, ${this.correlation(context)})`,
+          `Mail failed after retries (template=${template}, recipient=${recipient}, code=${code}, detail="${detail}", attempts=${attempt}, ${this.correlation(context)})`,
         );
         return {
           ok: false,
@@ -477,6 +548,72 @@ export class MailService {
       permanent: false,
       attempts: maxAttempts,
     };
+  }
+
+  /**
+   * TL-9: registra el envío lógico en `EmailMessage` sin tocar su resultado.
+   *
+   * Estados:
+   * - éxito → `accepted` con el `providerMessageId` (o null si el proveedor no
+   *   devolvió id);
+   * - fallo con id del proveedor → `provider_failed` (el webhook puede
+   *   correlacionarlo);
+   * - fallo sin id → `send_failed`.
+   *
+   * El proveedor `mock` no se persiste (TL-9): llenaría dev/test de fallos
+   * artificiales. Un fallo de DB se loguea con metadatos seguros y se ignora:
+   * nunca cambia el `MailSendResult` ni lanza (D-109).
+   */
+  private async recordDelivery(
+    template: MailTemplate,
+    recipient: string,
+    result: MailSendResult,
+    context: MailContext,
+    providerMessageId?: string,
+  ): Promise<void> {
+    const provider = this.provider;
+    if (provider === 'mock') {
+      return;
+    }
+
+    const hasProviderId = providerMessageId !== undefined;
+    const status: EmailMessageStatus = result.ok
+      ? EmailMessageStatus.accepted
+      : hasProviderId
+        ? EmailMessageStatus.provider_failed
+        : EmailMessageStatus.send_failed;
+
+    try {
+      await this.emailMessages.persist({
+        provider,
+        providerMessageId: providerMessageId ?? null,
+        template,
+        recipientMasked: recipient,
+        status,
+        attempts: result.attempts,
+        errorCode: result.ok ? null : result.code,
+        permanent: result.ok ? false : result.permanent,
+        userId: context.userId ?? null,
+        workshopId: context.workshopId ?? null,
+        dealershipId: context.dealershipId ?? null,
+        invitationId: context.invitationId ?? null,
+        vehicleId: context.vehicleId ?? null,
+        claimInviteId: context.inviteId ?? null,
+        careEpisodeId: context.careEpisodeId ?? null,
+      });
+    } catch (error) {
+      // Solo metadatos: ni el email completo ni el mensaje crudo de Prisma
+      // (que podría citar valores de la fila) van al log.
+      const code =
+        error !== null && typeof error === 'object' && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : error instanceof Error
+            ? error.name
+            : 'UNKNOWN';
+      this.logger.warn(
+        `EmailMessage persistence failed (template=${template}, recipient=${recipient}, code=${code})`,
+      );
+    }
   }
 
   /** NUNCA incluye el token de ningún tipo (invitación, verificación, reset). */
@@ -1050,7 +1187,13 @@ export class MailService {
         }
       `,
       },
-      context,
+      // TL-9: contexto del envío; el careEpisodeId se agrega solo si existe.
+      {
+        ...(context ?? {}),
+        ...(params.careEpisodeId
+          ? { careEpisodeId: params.careEpisodeId }
+          : {}),
+      },
     );
   }
 
@@ -1230,7 +1373,9 @@ export class MailService {
         <p><a href="${recordUrl}" style="display:inline-block;padding:10px 18px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:6px;">Ver el registro</a></p>
       `,
       },
-      context,
+      // TL-9: el careEpisodeId ya está en los params y se persiste como
+      // contexto del envío (no viaja al mail ni a los logs).
+      { ...(context ?? {}), careEpisodeId: params.careEpisodeId },
     );
   }
 }

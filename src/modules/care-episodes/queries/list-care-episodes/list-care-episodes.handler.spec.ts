@@ -17,6 +17,7 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
   let handler: ListCareEpisodesHandler;
   let prismaMock: {
     careEpisode: { count: jest.Mock; findMany: jest.Mock };
+    $queryRaw: jest.Mock;
   };
   let storageMock: { getSignedUrl: jest.Mock };
 
@@ -66,9 +67,9 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
   }
 
   /**
-   * Fase 1 (`Promise.all`: count + filas ligeras) y fase 2 (detalles de la
-   * página, devueltos desordenados a propósito: el `in` de Prisma no preserva
-   * orden y el handler re-ordena con el rank del sort D-070).
+   * Fase 1 (`Promise.all`: count + ids de la página vía $queryRaw) y fase 2
+   * (detalles de la página, devueltos desordenados a propósito: el `in` de
+   * Prisma no preserva orden y el handler re-ordena con el rank del sort D-070).
    */
   function mockTwoPhases(
     lightRows: LightRow[],
@@ -76,6 +77,7 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
     photosByEpisodeId: Record<string, { key: string }[]> = {},
   ) {
     prismaMock.careEpisode.count.mockResolvedValue(lightRows.length);
+    prismaMock.$queryRaw.mockResolvedValue(lightRows);
     const byId = new Map(
       lightRows.map((row) => [
         row.id,
@@ -85,14 +87,19 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
     const details = (detailOrder ?? lightRows.map((row) => row.id)).map((id) =>
       byId.get(id)!,
     );
-    prismaMock.careEpisode.findMany
-      .mockResolvedValueOnce(lightRows)
-      .mockResolvedValueOnce(details);
+    prismaMock.careEpisode.findMany.mockResolvedValue(details);
   }
+
+  /** Valores parametrizados del `Prisma.sql` que recibe $queryRaw. */
+  const rawValues = (): unknown[] => {
+    const call = prismaMock.$queryRaw.mock.calls[0] as [{ values: unknown[] }];
+    return call[0].values;
+  };
 
   beforeEach(() => {
     prismaMock = {
       careEpisode: { count: jest.fn(), findMany: jest.fn() },
+      $queryRaw: jest.fn(),
     };
     storageMock = { getSignedUrl: jest.fn() };
     storageMock.getSignedUrl.mockResolvedValue(
@@ -278,10 +285,8 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
     expect(prismaMock.careEpisode.count).toHaveBeenCalledWith({
       where: expectedWhere,
     });
-    expect(prismaMock.careEpisode.findMany).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ where: expectedWhere }),
-    );
+    // La fase 1 va por SQL parametrizado: workshopId + patrón + limit/offset.
+    expect(rawValues()).toEqual([workshopId, '%smk%', 20, 0]);
     // Fase 2 sigue yendo por ids de la página.
     expect(prismaMock.careEpisode.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({ where: { id: { in: ['ce-a'] } } }),
@@ -308,10 +313,9 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
     expect(prismaMock.careEpisode.count).toHaveBeenCalledWith({
       where: { workshopId },
     });
-    expect(prismaMock.careEpisode.findMany).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ where: { workshopId } }),
-    );
+    // Sin filtro válido no se agrega el patrón de patente al SQL: solo
+    // workshopId, limit y offset.
+    expect(rawValues()).toEqual([workshopId, 20, 0]);
   });
 
   it('recorta `q` a 20 caracteres (licensePlate @db.VarChar(20))', async () => {
@@ -337,6 +341,7 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
         },
       },
     });
+    expect(rawValues()).toEqual([workshopId, `%${'A'.repeat(20)}%`, 20, 0]);
   });
 
   // ──────────────────────────────────────────────────────
@@ -353,6 +358,8 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
       ),
     );
     mockTwoPhases(rows, ['ce-3', 'ce-2']);
+    // El SQL ya aplicó LIMIT/OFFSET: la página 2 (limit 2) son ce-2/ce-3.
+    prismaMock.$queryRaw.mockResolvedValue([rows[3], rows[2]]);
 
     const result = await handler.execute({ workshopId, page: 2, limit: 2 });
 
@@ -363,7 +370,9 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
       limit: 2,
       totalPages: 3,
     });
-    expect(prismaMock.careEpisode.findMany).toHaveBeenCalledTimes(2);
+    // El offset se empuja al SQL: page 2, limit 2 → LIMIT 2 OFFSET 2.
+    expect(rawValues()).toEqual([workshopId, 2, 2]);
+    expect(prismaMock.careEpisode.findMany).toHaveBeenCalledTimes(1);
     expect(prismaMock.careEpisode.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
         where: { id: { in: ['ce-2', 'ce-3'] } },
@@ -372,14 +381,9 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
   });
 
   it('devuelve página vacía sin fase 2 cuando el offset queda fuera de rango', async () => {
-    mockTwoPhases([
-      lightRow(
-        'ce-a',
-        new Date('2026-10-10T00:00:00.000Z'),
-        null,
-        new Date('2026-10-10T00:00:00.000Z'),
-      ),
-    ]);
+    prismaMock.careEpisode.count.mockResolvedValue(1);
+    // El SQL aplica LIMIT/OFFSET: página fuera de rango → 0 ids.
+    prismaMock.$queryRaw.mockResolvedValue([]);
 
     const result = await handler.execute({ workshopId, page: 3, limit: 20 });
 
@@ -390,7 +394,7 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
       limit: 20,
       totalPages: 1,
     });
-    expect(prismaMock.careEpisode.findMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.careEpisode.findMany).not.toHaveBeenCalled();
   });
 
   // ──────────────────────────────────────────────────────
@@ -461,7 +465,7 @@ describe('ListCareEpisodesHandler — F-023 listado de atenciones', () => {
     await handler.execute({ workshopId, signed: true });
 
     const calls = prismaMock.careEpisode.findMany.mock.calls as unknown[][];
-    const phase2 = calls[1][0] as {
+    const phase2 = calls[0][0] as {
       select: { vehicle: { select: { photos: unknown } } };
     };
     expect(phase2.select.vehicle.select.photos).toEqual({

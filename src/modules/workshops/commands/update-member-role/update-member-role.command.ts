@@ -5,6 +5,7 @@ export class UpdateMemberRoleCommand extends BaseCommand {
     public readonly memberId: string,
     public readonly roleId: string,
     public readonly actorUserId: string,
+    public readonly workshopId: string,
   ) {
     super();
   }

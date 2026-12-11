@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { WorkshopOwnerInvariant } from '../../../../common/authorization/workshop-owner-invariant.service';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { PermissionCache } from '../../../../common/cache/permission-cache';
 import { UserSessionCache } from '../../../../common/cache/user-session-cache';
@@ -19,6 +20,7 @@ export class DeleteUserHandler {
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionCache: PermissionCache,
     private readonly userSessionCache: UserSessionCache,
+    private readonly ownerInvariant: WorkshopOwnerInvariant,
   ) {}
 
   async execute(command: DeleteUserCommand, currentUser: AuthenticatedUser) {
@@ -48,9 +50,16 @@ export class DeleteUserHandler {
       }
     }
 
-    await this.prisma.user.update({
-      where: { id: command.userId },
-      data: { deletedAt: new Date() },
+    await this.prisma.$transaction(async (tx) => {
+      // R1: soft-delete también deja memberships active con usuario borrado.
+      await this.ownerInvariant.assertUserDeactivationAllowed({
+        tx,
+        userId: command.userId,
+      });
+      await tx.user.update({
+        where: { id: command.userId },
+        data: { deletedAt: new Date() },
+      });
     });
 
     this.eventEmitter.emit(

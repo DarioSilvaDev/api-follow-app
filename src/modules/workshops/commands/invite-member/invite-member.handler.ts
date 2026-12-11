@@ -18,6 +18,16 @@ export class InviteMemberHandler {
     });
     if (!workshop) throw new NotFoundException('Workshop', command.workshopId);
 
+    // R3: el rol debe pertenecer al mismo taller (findFirst con tenant,
+    // no findUnique global). Un roleId de otro workshop es 404.
+    const role = await this.prisma.workshopRole.findFirst({
+      where: { id: command.dto.roleId, workshopId: command.workshopId },
+      select: { id: true },
+    });
+    if (!role) {
+      throw new NotFoundException('WorkshopRole', command.dto.roleId);
+    }
+
     const token = uuid();
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);

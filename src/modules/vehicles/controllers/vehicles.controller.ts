@@ -16,12 +16,18 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../../../common/types/auth.types';
+import {
+  CleanupUploadsInterceptor,
+  TEMP_UPLOAD_DIR,
+} from '../../../common/uploads/temp-upload';
 import { JwtAuthGuard } from '../../auth/strategies/jwt-auth.guard';
 import { ContextGuard } from '../../../common/context/guards/context.guard';
 import { ActiveContext } from '../../../common/context/decorators/current-context.decorator';
 import type { CurrentContext } from '../../../common/context/interfaces/current-context.interface';
 import { VehicleAccessService } from '../../../common/authorization/vehicle-access.service';
 import { Permissions } from '../../../common/decorators/permissions.decorator';
+import { ConditionalPermissions } from '../../../common/decorators/conditional-permissions.decorator';
+import { ConditionalPermissionsGuard } from '../../../common/guards/conditional-permissions.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { DealershipOnlyGuard } from '../../../common/guards/dealership-only.guard';
 import { RegisterVehicleDto } from '../dto/register-vehicle.dto';
@@ -191,13 +197,21 @@ export class VehiclesController {
   }
 
   @Get('transfers/incoming')
-  async getIncomingTransfers(@CurrentUser() user: AuthenticatedUser) {
-    return this.getIncomingTransfersHandler.execute(user.id);
+  async getIncomingTransfers(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.getIncomingTransfersHandler.execute(user.id, { page, limit });
   }
 
   @Get('transfers/outgoing')
-  async getOutgoingTransfers(@CurrentUser() user: AuthenticatedUser) {
-    return this.getOutgoingTransfersHandler.execute(user.id);
+  async getOutgoingTransfers(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.getOutgoingTransfersHandler.execute(user.id, { page, limit });
   }
 
   @Patch('transfers/:id/accept')
@@ -343,9 +357,11 @@ export class VehiclesController {
   @Post(':id/photos')
   @UseInterceptors(
     FileInterceptor('file', {
+      dest: TEMP_UPLOAD_DIR,
       limits: { fileSize: 10 * 1024 * 1024 },
       fileFilter: fileTypeFilter(ALLOWED_IMAGE_MIMES),
     }),
+    CleanupUploadsInterceptor,
   )
   async uploadPhoto(
     @Param('id') id: string,
@@ -445,9 +461,11 @@ export class VehiclesController {
   @Post(':id/documents')
   @UseInterceptors(
     FileInterceptor('file', {
+      dest: TEMP_UPLOAD_DIR,
       limits: { fileSize: 10 * 1024 * 1024 },
       fileFilter: fileTypeFilter(ALLOWED_DOCUMENT_MIMES),
     }),
+    CleanupUploadsInterceptor,
   )
   async uploadDocument(
     @Param('id') id: string,
@@ -709,15 +727,20 @@ export class VehiclesController {
   }
 
   @Get(':id/history')
+  @UseGuards(ConditionalPermissionsGuard)
+  @ConditionalPermissions('WORKSHOP', 'history.view')
   async getHistory(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
     @ActiveContext() ctx: CurrentContext,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
   ) {
     // FIX-B1: la concesionaria titular puede ver el historial del vehículo en
     // exhibición (RB-04) — el timeline ya modela los tramos fromDealership/
     // toDealership (B3) sin PII de empleados (RB-08).
     await this.assertVehicleAccess(id, user, ctx);
-    return this.getVehicleHistoryHandler.execute(id, user);
+    // M-8: el mismo page/limit aplica a cada colección del timeline compuesto.
+    return this.getVehicleHistoryHandler.execute(id, user, { page, limit });
   }
 }

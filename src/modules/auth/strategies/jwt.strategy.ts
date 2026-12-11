@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
-import { ExtractJwt, Strategy } from 'passport-jwt';
-import { Request } from 'express';
+import { Strategy } from 'passport-jwt';
 import { envs } from '../../../config/envs';
 import { PrismaService } from '../../../common/database/prisma.service';
 import {
@@ -12,6 +11,7 @@ import {
   ImpersonationExpiredException,
   SessionExpiredException,
 } from '../../../common/exceptions/coded.exception';
+import { extractAccessToken } from './access-token.extractor';
 
 interface JwtPayload {
   sub: string;
@@ -33,10 +33,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     private readonly userSessionCache: UserSessionCache,
   ) {
     super({
-      jwtFromRequest: ExtractJwt.fromExtractors([
-        ExtractJwt.fromAuthHeaderAsBearerToken(),
-        (req: Request) => req?.cookies?.access_token ?? null,
-      ]),
+      jwtFromRequest: extractAccessToken,
       ignoreExpiration: true,
       secretOrKey: envs.JWT_SECRET,
     });

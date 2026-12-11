@@ -50,10 +50,12 @@ describe('RegisterHandler', () => {
       },
     };
     eventEmitterMock = {
-      // `emit` para el evento que no necesita resultado (D-109: fire-and-forget)
-      // y `emitAsync` para el que sí lo necesita (D-111: reportar el estado).
-      emit: jest.fn(),
-      emitAsync: jest.fn().mockResolvedValue([{ ok: true }]),
+      // P-3: ambos eventos se despachan con `emit` (sin esperar al proveedor).
+      // `true` simula que hay listener registrado.
+      emit: jest.fn().mockReturnValue(true),
+      // Se conserva en el mock para poder afirmar que register YA NO lo usa:
+      // volver a `emitAsync` reintroduciría el bloqueo del request.
+      emitAsync: jest.fn(),
     };
 
     handler = new RegisterHandler(
@@ -180,77 +182,82 @@ describe('RegisterHandler', () => {
     expect(verificationCall.data.userId).toBe('u1');
     expect(verificationCall.data.token).toEqual(expect.any(String));
 
-    expect(eventEmitterMock.emit).toHaveBeenCalledTimes(1);
+    expect(eventEmitterMock.emit).toHaveBeenCalledTimes(2);
     expect(eventEmitterMock.emit.mock.calls[0][0]).toBe('auth.user.registered');
     expect(eventEmitterMock.emit.mock.calls[0][1]).toBeInstanceOf(
       UserRegisteredEvent,
     );
 
-    // D-111: el email de verificación se emite por `emitAsync` porque el
-    // handler necesita conocer su resultado para informarlo al usuario.
-    expect(eventEmitterMock.emitAsync).toHaveBeenCalledTimes(1);
-    const asyncArgs = eventEmitterMock.emitAsync.mock.calls[0];
-    expect(asyncArgs[0]).toBe('auth.email.verification.sent');
-    expect(asyncArgs[1]).toBeInstanceOf(EmailVerificationSentEvent);
-    expect(asyncArgs[1].email).toBe('new@example.com');
+    // P-3: el email de verificación se despacha con `emit`, sin esperar el
+    // handshake del proveedor.
+    const verificationArgs = eventEmitterMock.emit.mock.calls[1];
+    expect(verificationArgs[0]).toBe('auth.email.verification.sent');
+    expect(verificationArgs[1]).toBeInstanceOf(EmailVerificationSentEvent);
+    expect(verificationArgs[1].email).toBe('new@example.com');
     // El token emitido es EXACTAMENTE el persistido: un desalineamiento
     // produciría un link de verificación muerto sin ningún error visible.
-    expect(asyncArgs[1].token).toBe(verificationCall.data.token);
+    expect(verificationArgs[1].token).toBe(verificationCall.data.token);
+
+    // Despues del commit: el token ya está en BD cuando se emite el evento.
+    expect(eventEmitterMock.emit.mock.invocationCallOrder[1]).toBeGreaterThan(
+      prismaMock.emailVerification.create.mock.invocationCallOrder[0],
+    );
 
     expect(result.user.email).toBe('new@example.com');
   });
 
-  describe('D-110 / D-111: el fallo de email nunca revierte el registro', () => {
+  describe('P-3: el envío del email no se espera en el request', () => {
     beforeEach(() => {
       userRepositoryMock.findByEmail.mockResolvedValue(null);
       userRepositoryMock.create.mockResolvedValue(pendingUser());
     });
 
-    it('reporta state=accepted cuando el relay SMTP acepta el mensaje', async () => {
-      eventEmitterMock.emitAsync.mockResolvedValue([{ ok: true }]);
+    it('responde sin usar emitAsync aunque el listener del mail quede colgado', async () => {
+      eventEmitterMock.emit.mockImplementation((name: string) => {
+        if (name === 'auth.email.verification.sent') {
+          // Simula el listener real arrancando un envío que nunca resuelve
+          // (proveedor colgado). Si register esperara, este test no terminaría.
+          void (async () => {
+            await new Promise<void>(() => undefined);
+          })();
+        }
+        return true;
+      });
 
       const result = await handler.execute(registerCommand());
 
+      // La garantía estructural: register no vuelve a esperar el resultado.
+      expect(eventEmitterMock.emitAsync).not.toHaveBeenCalled();
+      expect(result.user.id).toBe('u1');
       expect(result.emailVerification.state).toBe('accepted');
     });
 
-    it('reporta state=failed sin lanzar cuando el envío falla', async () => {
-      eventEmitterMock.emitAsync.mockResolvedValue([
-        { ok: false, code: 'ETIMEDOUT', permanent: false, attempts: 3 },
-      ]);
+    it('D-109: si el despacho del mail revienta, el registro igual resuelve', async () => {
+      eventEmitterMock.emit.mockImplementation((name: string) => {
+        if (name === 'auth.email.verification.sent') {
+          throw new Error('listener exploded');
+        }
+        return true;
+      });
 
       const result = await handler.execute(registerCommand());
 
-      // D-109: la cuenta YA existe. Si esto lanzara, el usuario vería un 5xx
-      // y al reintentar recibiría 409 "ya existe una cuenta con este email",
-      // sin entender que él mismo acaba de crearla.
+      // La cuenta YA existe. Si esto lanzara, el usuario vería un 5xx y al
+      // reintentar recibiría 409 "ya existe una cuenta con este email".
       expect(result.emailVerification.state).toBe('failed');
       expect(result.user.id).toBe('u1');
     });
 
-    it('reporta state=failed sin lanzar si la propia emisión revienta', async () => {
-      eventEmitterMock.emitAsync.mockRejectedValue(
-        new Error('listener exploded'),
-      );
-
-      const result = await handler.execute(registerCommand());
-
-      expect(result.emailVerification.state).toBe('failed');
-      expect(result.user.id).toBe('u1');
-    });
-
-    it('reporta state=failed si no hay ningun listener registrado', async () => {
-      // EventEmitter2 devuelve [] cuando nadie escucha el evento.
-      eventEmitterMock.emitAsync.mockResolvedValue([]);
+    it('reporta state=failed si no hay listener registrado', async () => {
+      // EventEmitter2 devuelve `false` cuando nadie escucha el evento.
+      eventEmitterMock.emit.mockReturnValue(false);
 
       const result = await handler.execute(registerCommand());
 
       expect(result.emailVerification.state).toBe('failed');
     });
 
-    it('D-115: nunca ofrece un estado "delivered" (no hay DSN ni webhook)', async () => {
-      eventEmitterMock.emitAsync.mockResolvedValue([{ ok: true }]);
-
+    it('D-115: la respuesta no ofrece un estado "delivered"', async () => {
       const result = await handler.execute(registerCommand());
 
       expect(Object.keys(result.emailVerification)).toEqual(['state']);

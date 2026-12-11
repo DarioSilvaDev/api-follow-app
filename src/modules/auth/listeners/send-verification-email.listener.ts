@@ -7,12 +7,14 @@ import { EmailVerificationSentEvent } from '../events/email-verification-sent.ev
 /**
  * D-109: el fallo de SMTP no revierte la cuenta creada. Este listener NUNCA
  * propaga el error hacia el comando: `MailService` ya devuelve un resultado
- * tipado y no lanza, y este handler devuelve ese resultado para que
- * `RegisterHandler` pueda reportar el estado de entrega (D-111).
+ * tipado y no lanza.
  *
- * El `try/catch` cubre solo la lectura Prisma. Antes no existía ninguno: un
- * fallo de base de datos en este listener se descartaba con un log genérico
- * del EventEmitter2, sin correlación de entidad.
+ * P-3: desde que `RegisterHandler` despacha el evento sin esperarlo (`emit`),
+ * este listener corre en background. Por eso la garantía "nunca rechaza" es
+ * estructural: si rechazara, el proceso quedaría con un unhandled rejection
+ * que nadie puede asociar al registro. El `try/catch` cubre todo el cuerpo,
+ * incluida la lectura del mail, y el log correlaciona por `userId` (nunca por
+ * token ni email).
  */
 @Injectable()
 export class SendVerificationEmailListener {
@@ -23,13 +25,23 @@ export class SendVerificationEmailListener {
   @OnEvent('auth.email.verification.sent')
   async handle(event: EmailVerificationSentEvent): Promise<MailSendResult> {
     try {
-      return await this.mailService.sendVerificationEmail(
+      const result = await this.mailService.sendVerificationEmail(
         event.email,
         event.token,
         {
           userId: event.userId,
         },
       );
+
+      if (!result.ok) {
+        // El resultado ya no lo consume ningún request (P-3): el log es la
+        // única señal. Sin email ni token; el código alcanza para diagnosticar.
+        this.logger.warn(
+          `Verification email not accepted (userId=${event.userId}, code=${result.code})`,
+        );
+      }
+
+      return result;
     } catch (error) {
       // Solo alcanzable si el propio MailService lanzara, lo cual contradice
       // su contrato. Se loguea igual: un fallo aquí sin registro es peor que

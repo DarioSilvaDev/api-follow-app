@@ -60,6 +60,8 @@ model User {
   workshopInvitations            WorkshopInvitation[]
   workshopMemberships            WorkshopMember[]
   workshopProfileChanges         WorkshopProfileChange[]
+  workshopAuditLogs              WorkshopAuditLog[]
+  estimateDecisions              EstimateDecision[]
   vehicleAuditLogs               VehicleAuditLog[]
   claimInvites                   VehicleClaimInvite[]    @relation("ClaimInviteClaimant")
   revokedClaims                  VehicleClaimInvite[]    @relation("ClaimInviteRevokedBy")
@@ -72,6 +74,11 @@ model User {
   hasSeenSpecialtyTour           Boolean                 @default(false) @map("has_seen_specialty_tour")
   hasSeenCareEpisodeTour         Boolean                 @default(false) @map("has_seen_care_episode_tour")
 
+  // P-5: search-users filtra con `contains` + mode insensitive (ILIKE '%q%')
+  // en OR sobre estas 4 columnas. Un GIN multicolumna de pg_trgm sirve
+  // cualquier subconjunto de columnas (a diferencia de btree), así que un
+  // solo índice cubre la búsqueda. La extensión se crea en la migración.
+  @@index([email(ops: raw("gin_trgm_ops")), firstName(ops: raw("gin_trgm_ops")), lastName(ops: raw("gin_trgm_ops")), alias(ops: raw("gin_trgm_ops"))], type: Gin)
   @@map("users")
 }
 
@@ -159,6 +166,7 @@ model EmailVerification {
   createdAt  DateTime? @default(now()) @map("created_at")
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([userId])
   @@map("email_verifications")
 }
 
@@ -171,6 +179,7 @@ model PasswordReset {
   tokenHash String    @unique @map("token_hash")
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([userId])
   @@map("password_resets")
 }
 
@@ -232,6 +241,7 @@ model Workshop {
   specialties            WorkshopSpecialty[]
   dealership             Dealership?             @relation(fields: [dealershipId], references: [id])
   workshopProfileChanges WorkshopProfileChange[]
+  auditLogs              WorkshopAuditLog[]
   claimInvites           VehicleClaimInvite[]
 
   @@index([name])
@@ -287,6 +297,28 @@ model WorkshopRole {
   @@map("workshop_roles")
 }
 
+/// Auditoría durable de cambios administrativos del taller (R4 / Fase D).
+/// `before`/`after` guardan el estado completo en JSONB para reconstruir
+/// diffs de permisos e identidad sin depender de EventEmitter2 (in-process).
+model WorkshopAuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  workshopId  String   @map("workshop_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  contextType String   @default("WORKSHOP") @map("context_type") @db.VarChar(20)
+  event       String   @db.VarChar(100)
+  entityType  String   @map("entity_type") @db.VarChar(50)
+  entityId    String?  @map("entity_id") @db.Uuid
+  before      Json?
+  after       Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actorUser   User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  workshop    Workshop @relation(fields: [workshopId], references: [id], onDelete: Cascade)
+
+  @@index([workshopId, createdAt(sort: Desc)])
+  @@index([entityType, entityId])
+  @@map("workshop_audit_logs")
+}
+
 model WorkshopMember {
   id                             String                  @id @default(uuid()) @db.Uuid
   workshopId                     String                  @map("workshop_id") @db.Uuid
@@ -307,6 +339,7 @@ model WorkshopMember {
   rejectedCareEpisodes           CareEpisode[]           @relation("RejectedCareEpisodes")
   closedCareEpisodes             CareEpisode[]           @relation("ClosedCareEpisodes")
   recordedOwnerContacts          VehicleOwnerContact[]   @relation("OwnerContactsRecorded")
+  estimateDecisions              EstimateDecision[]
   performedServiceRecords        ServiceRecord[]
   recordedMileages               VehicleMileage[]
   assignedWorkOrders             WorkOrder[]
@@ -337,6 +370,7 @@ model WorkshopInvitation {
   workshop    Workshop         @relation(fields: [workshopId], references: [id], onDelete: Cascade)
 
   @@index([email])
+  @@index([workshopId])
   @@map("workshop_invitations")
 }
 
@@ -461,6 +495,7 @@ model DealershipInvitation {
   role         DealershipRole   @relation(fields: [roleId], references: [id])
 
   @@index([email])
+  @@index([dealershipId])
   @@map("dealership_invitations")
 }
 
@@ -811,6 +846,8 @@ model VehicleOwnership {
   dealership              Dealership?         @relation(fields: [dealershipId], references: [id], onDelete: Restrict)
   user                    User?               @relation(fields: [userId], references: [id], onDelete: Restrict)
   vehicle                 Vehicle             @relation(fields: [vehicleId], references: [id])
+  // D-215: contactos registrados mientras este período de propiedad estuvo vigente.
+  ownerContacts           VehicleOwnerContact[]
 
   @@index([vehicleId])
   @@index([userId])
@@ -845,6 +882,8 @@ model VehicleTransfer {
   @@index([status])
   @@index([fromDealershipId])
   @@index([toDealershipId])
+  @@index([fromUserId])
+  @@index([toUserId])
   @@map("vehicle_transfers")
 }
 
@@ -892,6 +931,7 @@ model VehicleAccess {
   vehicle         Vehicle                   @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
 
   @@unique([vehicleId, userId])
+  @@index([userId])
   @@map("vehicle_accesses")
 }
 
@@ -1171,6 +1211,7 @@ model Estimate {
   createdAt     DateTime       @default(now()) @map("created_at")
   updatedAt     DateTime       @updatedAt @map("updated_at")
   careEpisodeId String?        @map("care_episode_id") @db.Uuid
+  decisions     EstimateDecision[]
   items         EstimateItem[]
   branch        WorkshopBranch @relation(fields: [branchId], references: [id])
   careEpisode   CareEpisode?   @relation(fields: [careEpisodeId], references: [id], onDelete: Restrict)
@@ -1184,6 +1225,29 @@ model Estimate {
   @@index([workshopId])
   @@index([status])
   @@map("estimates")
+}
+
+/// Historial append-only de decisiones (gates) de un presupuesto (D-9).
+/// El estado actual de cada gate se deriva de la decisión más reciente.
+model EstimateDecision {
+  id            String                       @id @default(uuid()) @db.Uuid
+  estimateId    String                       @map("estimate_id") @db.Uuid
+  gate          EstimateDecisionGate
+  actorUserId   String?                      @map("actor_user_id") @db.Uuid
+  actorMemberId String?                      @map("actor_member_id") @db.Uuid
+  source        EstimateClientDecisionSource?
+  reason        String?                      @db.VarChar(500)
+  notes         String?
+  decidedAt     DateTime                     @default(now()) @map("decided_at") @db.Timestamptz(6)
+  actorMember   WorkshopMember?              @relation(fields: [actorMemberId], references: [id], onDelete: SetNull)
+  actorUser     User?                        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  estimate      Estimate                     @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+
+  @@index([estimateId, decidedAt(sort: Desc)])
+  @@index([estimateId, gate, decidedAt(sort: Desc)])
+  @@index([actorUserId])
+  @@index([actorMemberId])
+  @@map("estimate_decisions")
 }
 
 model EstimateItem {
@@ -1382,6 +1446,21 @@ enum EstimateStatus {
   converted
 }
 
+/// Gates de D-9: cada decisión queda como fila histórica en EstimateDecision.
+enum EstimateDecisionGate {
+  technical_validation
+  commercial_authorization
+  client_acceptance
+  client_rejection
+}
+
+enum EstimateClientDecisionSource {
+  email
+  phone
+  in_person
+  portal
+}
+
 enum ServiceItemType {
   labor
   part
@@ -1438,6 +1517,10 @@ model WorkshopProfileChange {
 model VehicleOwnerContact {
   id                  String               @id @default(uuid()) @db.Uuid
   vehicleId           String               @map("vehicle_id") @db.Uuid
+  // D-215: período de propiedad al que corresponde el dato. Nullable porque
+  // el alta desde taller NO crea titularidad (D-171) y porque una fila vieja
+  // puede quedar sin período al borrarse éste (ON DELETE SET NULL).
+  ownershipId         String?              @map("ownership_id") @db.Uuid
   phoneE164           String?              @map("phone_e164") @db.VarChar(20)
   phoneAreaCode       String?              @map("phone_area_code") @db.VarChar(6)
   phoneNationalNumber String?              @map("phone_national_number") @db.VarChar(12)
@@ -1445,11 +1528,17 @@ model VehicleOwnerContact {
   source              String               @default("workshop_counter")
   recordedByMemberId  String?              @map("recorded_by_member_id") @db.Uuid
   isActive            Boolean              @default(true) @map("is_active")
+  // D-215: última confirmación explícita del dato por el taller; distinto de
+  // createdAt/updatedAt (auditoría de fila) y del hecho de registrar un número.
+  lastConfirmedAt     DateTime?            @map("last_confirmed_at")
   createdAt           DateTime             @default(now()) @map("created_at")
   updatedAt           DateTime             @updatedAt @map("updated_at")
   vehicle             Vehicle              @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  ownership           VehicleOwnership?    @relation(fields: [ownershipId], references: [id], onDelete: SetNull)
   recordedByMember    WorkshopMember?      @relation("OwnerContactsRecorded", fields: [recordedByMemberId], references: [id], onDelete: SetNull)
 
+  @@index([ownershipId])
+  @@index([vehicleId])
   @@map("vehicle_owner_contacts")
 }
 
@@ -1622,4 +1711,98 @@ model CareEpisodeServiceType {
 
   @@index([careEpisodeId])
   @@map("care_episode_service_types")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Observabilidad de entrega de emails (TL-4 / TL-6 / TL-9 / TL-10)
+// Diseño: docs/email-ownership-survey.md §5 y §8.3
+// Sin PII: destinatario enmascarado, solo ids de contexto y sin payload crudo.
+// ─────────────────────────────────────────────────────────────
+
+/// Proveedor real del envío. `mock` no se persiste (TL-9).
+enum EmailProvider {
+  resend
+  nodemailer
+}
+
+/// Estado de entrega de un EmailMessage. Rank monotónico (nunca se baja):
+/// send_failed (0, local sin messageId) < accepted (10) < delayed (20)
+/// < delivered (30) < bounced | complained | suppressed | provider_failed (40).
+/// Un evento se aplica solo si rank(nuevo) > rank(actual), o si el rank es
+/// igual y providerCreatedAt > lastEventAt. Un `delivered` tardío no pisa un
+/// `bounced`; una queja posterior sí pisa un `delivered`.
+enum EmailMessageStatus {
+  send_failed
+  accepted
+  delayed
+  delivered
+  bounced
+  complained
+  suppressed
+  provider_failed
+}
+
+/// Registro de cada envío lógico de email (Fase 0). Nunca guarda el email
+/// completo, subject, body, from/to, tokens, IP ni user-agent (TL-6).
+model EmailMessage {
+  id                String              @id @default(uuid()) @db.Uuid
+  provider          EmailProvider       @default(resend)
+  /// messageId del proveedor. Nullable: nodemailer/mock pueden no devolverlo.
+  providerMessageId String?             @unique @map("provider_message_id")
+  template          String
+  recipientMasked   String              @map("recipient_masked")
+  status            EmailMessageStatus  @default(accepted)
+  attempts          Int                 @default(1)
+  errorCode         String?             @map("error_code")
+  permanent         Boolean             @default(false)
+  /// Último evento de webhook aplicado (ordena eventos que llegan desordenados).
+  lastEventAt       DateTime?           @map("last_event_at") @db.Timestamptz(6)
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  // Contexto de correlación: solo ids y sin FKs, porque la entidad referenciada
+  // puede borrarse y el registro histórico debe sobrevivir.
+  userId            String?             @map("user_id") @db.Uuid
+  workshopId        String?             @map("workshop_id") @db.Uuid
+  dealershipId      String?             @map("dealership_id") @db.Uuid
+  invitationId      String?             @map("invitation_id") @db.Uuid
+  vehicleId         String?             @map("vehicle_id") @db.Uuid
+  claimInviteId     String?             @map("claim_invite_id") @db.Uuid
+  careEpisodeId     String?             @map("care_episode_id") @db.Uuid
+  webhookEvents     EmailWebhookEvent[]
+
+  @@index([status, createdAt])
+  @@index([template, createdAt])
+  @@index([workshopId, createdAt])
+  @@index([userId, createdAt])
+  @@map("email_messages")
+}
+
+/// Evento de webhook del proveedor. Idempotente por `svixId`. Nunca guarda el
+/// payload crudo, email completo, subject/body, IP ni user-agent (TL-6).
+model EmailWebhookEvent {
+  id                String        @id @default(uuid()) @db.Uuid
+  /// svix-id: clave natural de reintento del proveedor (TL-3).
+  svixId            String        @unique @map("svix_id")
+  type              String
+  /// data.email_id del proveedor. Nullable: eventos que no son de email
+  /// (ej. domain.*) no lo traen; se conserva para correlacionar huérfanos.
+  emailId           String?       @map("email_id")
+  /// Correlación local con el envío. SetNull: el evento no se pierde si se
+  /// borra el mensaje por retención (TL-10).
+  emailMessageId    String?       @map("email_message_id") @db.Uuid
+  /// applied | orphan | ignored_type | ignored_stale
+  outcome           String
+  bounceType        String?       @map("bounce_type")
+  bounceSubType     String?       @map("bounce_sub_type")
+  suppressedReason  String?       @map("suppressed_reason")
+  /// created_at del payload: orden real de los eventos, no el de recepción.
+  providerCreatedAt DateTime      @map("provider_created_at") @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  emailMessage      EmailMessage? @relation(fields: [emailMessageId], references: [id], onDelete: SetNull)
+
+  @@index([emailId])
+  @@index([emailMessageId])
+  @@index([createdAt])
+  @@index([type, createdAt])
+  @@map("email_webhook_events")
 }

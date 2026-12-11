@@ -5,10 +5,14 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { AddSpecialtyCommand } from './add-specialty.command';
+import { CatalogCache } from '../../../../common/cache/catalog-cache';
 
 @Injectable()
 export class AddSpecialtyHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly catalog: CatalogCache,
+  ) {}
 
   async execute(command: AddSpecialtyCommand) {
     const specialty = await this.prisma.specialty.findUnique({
@@ -39,12 +43,17 @@ export class AddSpecialtyHandler {
       );
     }
 
-    return this.prisma.workshopSpecialty.create({
+    const workshopSpecialty = await this.prisma.workshopSpecialty.create({
       data: {
         workshopId: command.workshopId,
         specialtyId: command.specialtyId,
       },
       include: { specialty: true },
     });
+    this.catalog.invalidate(
+      `catalog:specialties:workshop:${command.workshopId}`,
+    );
+    this.catalog.invalidate(`catalog:service-types:${command.workshopId}`);
+    return workshopSpecialty;
   }
 }

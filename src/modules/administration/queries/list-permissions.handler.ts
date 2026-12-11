@@ -5,8 +5,9 @@ import { PrismaService } from '../../../common/database/prisma.service';
 export class ListPermissionsHandler {
   constructor(private readonly prisma: PrismaService) {}
 
-  async execute() {
+  async execute(module?: string) {
     return this.prisma.permission.findMany({
+      where: module ? { module } : undefined,
       orderBy: [{ module: 'asc' }, { code: 'asc' }],
     });
   }

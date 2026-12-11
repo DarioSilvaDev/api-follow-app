@@ -5,10 +5,14 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { DeleteBrandCommand } from './delete-brand.command';
+import { CatalogCache } from '../../../../common/cache/catalog-cache';
 
 @Injectable()
 export class DeleteBrandHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly catalog: CatalogCache,
+  ) {}
 
   async execute(command: DeleteBrandCommand): Promise<void> {
     const { id } = command;
@@ -27,5 +31,6 @@ export class DeleteBrandHandler {
     }
 
     await this.prisma.vehicleBrand.delete({ where: { id } });
+    this.catalog.invalidate('catalog:vehicle:');
   }
 }

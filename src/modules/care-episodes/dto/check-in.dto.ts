@@ -148,8 +148,8 @@ const toOwnerPhoneField = ({
  * Ruta DUAL (D-163, patrón de POST /owner): JSON conserva el contrato
  * histórico; `multipart/form-data` agrega el campo `files` (máx. 1) con la
  * foto del tablero. En multipart los campos llegan como texto: los transforms
- * de arriba normalizan `mileageIn`, `mileageInUnreadable`, `serviceTypeIds` y
- * `ownerPhone` (JSON serializado).
+ * de arriba normalizan `mileageIn`, `mileageInUnreadable`, `serviceTypeIds`,
+ * `ownerPhone` (JSON serializado) y `ownerPhoneConfirmed` (booleano).
  */
 export class CheckInDto {
   @Transform(({ value }) =>
@@ -260,4 +260,16 @@ export class CheckInDto {
   @ValidateNested()
   @Type(() => OwnerPhoneDto)
   ownerPhone?: OwnerPhoneDto | null;
+
+  /**
+   * D-215 — el taller confirma explícitamente que el celular informado es el
+   * del propietario vigente. Opcional y por defecto `false`: con `true` se
+   * registra `VehicleOwnerContact.lastConfirmedAt` (incluso si el número ya
+   * estaba activo, sin generar una fila nueva).
+   * En multipart viaja como texto y se normaliza con `toBooleanField`.
+   */
+  @IsOptional()
+  @Transform(toBooleanField)
+  @IsBoolean()
+  ownerPhoneConfirmed?: boolean;
 }

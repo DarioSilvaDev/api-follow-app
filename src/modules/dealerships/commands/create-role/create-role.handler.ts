@@ -1,14 +1,22 @@
 import {
-  Injectable,
   ConflictException,
+  Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import { PermissionCache } from '../../../../common/cache/permission-cache';
+import {
+  assertAllPermissionCodesResolved,
+  assertTenantAssignablePermissions,
+} from '../../../../common/authorization/tenant-role-permissions';
 import { CreateRoleCommand } from './create-role.command';
 
 @Injectable()
 export class CreateRoleHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly permissionCache: PermissionCache,
+  ) {}
 
   async execute(command: CreateRoleCommand) {
     const dealership = await this.prisma.dealership.findUnique({
@@ -31,11 +39,18 @@ export class CreateRoleHandler {
       );
     }
 
-    const permissions = await this.prisma.permission.findMany({
-      where: { code: { in: command.dto.permissionCodes } },
-    });
+    const permissionCodes = [...new Set(command.dto.permissionCodes ?? [])];
+    const permissions =
+      permissionCodes.length > 0
+        ? await this.prisma.permission.findMany({
+            where: { code: { in: permissionCodes } },
+          })
+        : [];
 
-    return this.prisma.dealershipRole.create({
+    assertAllPermissionCodesResolved(permissionCodes, permissions);
+    assertTenantAssignablePermissions(permissions);
+
+    const role = await this.prisma.dealershipRole.create({
       data: {
         dealershipId: command.dealershipId,
         code: command.dto.code,
@@ -51,5 +66,8 @@ export class CreateRoleHandler {
       },
       include: { permissions: { include: { permission: true } } },
     });
+
+    this.permissionCache.clear();
+    return role;
   }
 }

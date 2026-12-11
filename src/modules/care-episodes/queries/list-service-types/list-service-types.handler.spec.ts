@@ -1,7 +1,9 @@
 import { ListServiceTypesHandler } from './list-service-types.handler';
+import { CatalogCache } from '../../../../common/cache/catalog-cache';
 
 describe('ListServiceTypesHandler — B-2 catálogo de tipos de atención', () => {
   let handler: ListServiceTypesHandler;
+  let cache: CatalogCache;
   let prismaMock: {
     workshopSpecialty: { findMany: jest.Mock };
     serviceType: { findMany: jest.Mock };
@@ -19,7 +21,8 @@ describe('ListServiceTypesHandler — B-2 catálogo de tipos de atención', () =
       workshopSpecialty: { findMany: jest.fn() },
       serviceType: { findMany: jest.fn() },
     };
-    handler = new ListServiceTypesHandler(prismaMock as any);
+    cache = new CatalogCache();
+    handler = new ListServiceTypesHandler(prismaMock as any, cache);
     prismaMock.workshopSpecialty.findMany.mockResolvedValue([]);
     prismaMock.serviceType.findMany.mockResolvedValue(catalog);
   });
@@ -60,6 +63,9 @@ describe('ListServiceTypesHandler — B-2 catálogo de tipos de atención', () =
 
   it('siempre filtra por isActive en el catálogo (con y sin especialidades)', async () => {
     await handler.execute(workshopId);
+    // La segunda variante usa la misma clave: limpiamos la caché para que
+    // vuelva a consultar la BD (el filtro vive en la query).
+    cache.clear();
     prismaMock.workshopSpecialty.findMany.mockResolvedValue([
       { specialtyId: 'sp-1' },
     ]);
@@ -68,6 +74,14 @@ describe('ListServiceTypesHandler — B-2 catálogo de tipos de atención', () =
     for (const call of prismaMock.serviceType.findMany.mock.calls) {
       expect(call[0].where.isActive).toBe(true);
     }
+  });
+
+  it('cachea por taller: la segunda llamada no vuelve a consultar la BD', async () => {
+    await handler.execute(workshopId);
+    await handler.execute(workshopId);
+
+    expect(prismaMock.workshopSpecialty.findMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.serviceType.findMany).toHaveBeenCalledTimes(1);
   });
 
   it('consulta las especialidades del taller del contexto (no de otro)', async () => {

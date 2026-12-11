@@ -592,6 +592,7 @@ export class CheckInHandler {
       vehicle.id,
       memberId,
       dto.ownerPhone,
+      dto.ownerPhoneConfirmed,
     );
 
     return {
@@ -609,19 +610,46 @@ export class CheckInHandler {
   }
 
   /**
-   * Contacto activo del propietario. Si viene celular: se cierra el activo
+   * Período de propiedad vigente (D-215). Se resuelve dentro de la transacción
+   * y SOLO cuando se va a INSERTar un contacto: el check-in no necesita una
+   * consulta extra en las rutas idempotentes. `endsAt: null` = período abierto;
+   * `orderBy startsAt desc` evita el no-determinismo (D-155). Puede ser de una
+   * concesionaria (`userId` null); sin titular devuelve null (D-171).
+   */
+  private async resolveActiveOwnershipId(
+    tx: Prisma.TransactionClient,
+    vehicleId: string,
+  ): Promise<string | null> {
+    const ownership = await tx.vehicleOwnership.findFirst({
+      where: { vehicleId, endsAt: null },
+      select: { id: true },
+      orderBy: { startsAt: 'desc' },
+    });
+    return ownership?.id ?? null;
+  }
+
+  /**
+   * Contacto activo del propietario. Si viene celular y es el MISMO del activo,
+   * no se duplica la fila (el índice activo no cambia); con `confirmation`
+   * sólo se refresca `lastConfirmedAt`. Si es distinto: se cierra el activo
    * ANTES de crear el nuevo (el índice único parcial es inmediato, no
-   * deferrable). Si no viene: se conserva el activo o se crea `unavailable`.
+   * deferrable) y el INSERT queda asociado al período vigente. Si no viene:
+   * se conserva el activo o se crea `unavailable`.
+   *
+   * D-215: NUNCA se pisa el teléfono de una fila existente (historial de
+   * correcciones); NUNCA se borra el contacto activo por no recibir celular.
    */
   private async persistOwnerContact(
     tx: Prisma.TransactionClient,
     vehicleId: string,
     memberId: string,
     phone: { areaCode?: string; nationalNumber?: string } | null | undefined,
+    confirmation?: boolean,
   ): Promise<CheckInData['ownerContact']> {
     const areaCode = phone?.areaCode?.trim() || null;
     const nationalNumber = phone?.nationalNumber?.trim() || null;
     const wantsPhone = areaCode !== null || nationalNumber !== null;
+    const confirmedAt = confirmation === true ? new Date() : null;
 
     if (wantsPhone) {
       const e164 = buildE164({
@@ -635,6 +663,25 @@ export class CheckInHandler {
         );
       }
 
+      // Mismo celular ya activo → idempotente: no se genera historial basura.
+      const current = await tx.vehicleOwnerContact.findFirst({
+        where: { vehicleId, isActive: true },
+        select: { phoneE164: true, status: true },
+      });
+      if (current?.status === 'available' && current.phoneE164 === e164) {
+        // Confirmación explícita del mismo dato: se actualiza la marca de
+        // tiempo SIN insertar ni desactivar (no hay corrección que historiar).
+        if (confirmedAt) {
+          await tx.vehicleOwnerContact.updateMany({
+            where: { vehicleId, isActive: true },
+            data: { lastConfirmedAt: confirmedAt },
+          });
+        }
+        return { status: 'available', phoneMasked: maskPhone(e164) };
+      }
+
+      // Nuevo número: sí o sí se historía (el teléfono viejo queda inactivo).
+      const ownershipId = await this.resolveActiveOwnershipId(tx, vehicleId);
       await tx.vehicleOwnerContact.updateMany({
         where: { vehicleId, isActive: true },
         data: { isActive: false },
@@ -643,6 +690,7 @@ export class CheckInHandler {
       await tx.vehicleOwnerContact.create({
         data: {
           vehicleId,
+          ownershipId,
           phoneE164: e164,
           phoneAreaCode: (areaCode ?? '').replace(/\D/g, '') || null,
           phoneNationalNumber:
@@ -650,6 +698,7 @@ export class CheckInHandler {
           status: 'available',
           source: 'workshop_counter',
           recordedByMemberId: memberId,
+          ...(confirmedAt ? { lastConfirmedAt: confirmedAt } : {}),
         },
       });
 
@@ -667,9 +716,13 @@ export class CheckInHandler {
       };
     }
 
+    // Sin celular y sin contacto previo: el canal queda unavailable (D-162),
+    // también asociado al período vigente si existe (puede ser concesionaria).
+    const ownershipId = await this.resolveActiveOwnershipId(tx, vehicleId);
     await tx.vehicleOwnerContact.create({
       data: {
         vehicleId,
+        ownershipId,
         status: 'unavailable',
         source: 'workshop_counter',
         recordedByMemberId: memberId,

@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import type {
   CareEpisodeSource,
   CareEpisodeStatus,
   CareEpisodeVerification,
-  Prisma,
 } from '@prisma/client';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../../../../common/constants';
 import { PrismaService } from '../../../../common/database/prisma.service';
@@ -138,30 +138,57 @@ export class ListCareEpisodesHandler {
         }
       : { workshopId };
 
-    // Fase 1 — total + filas ligeras (mismo patrón Promise.all que
-    // list-vehicles: ambas consultas son independientes). Con `q` activo el
-    // `where` incluye un nested filter a `vehicle` (to-one) — el filtro va
-    // ANTES del sort D-070 para que `total`/`totalPages` sean consistentes.
+    // Fase 1 — total + ids de la página, ya ordenados y acotados en SQL.
+    // El orden D-070 (coalesce serviceDate ?? checkedInAt ?? createdAt DESC,
+    // tiebreak createdAt DESC) NO es expresable con Prisma orderBy, así que
+    // antes se traían TODAS las filas del taller y se ordenaban en JS. Ahora
+    // el ORDER BY + LIMIT/OFFSET viven en una única query SQL: la memoria y el
+    // costo quedan acotados por la página, no por el historial completo.
+    // Con `q` activo se filtra por patente en el JOIN a vehicles, igual que el
+    // `where` del count (misma semántica que D-F023-1a).
+    const offset = (safePage - 1) * safeLimit;
     const [total, lightRows] = await Promise.all([
       this.prisma.careEpisode.count({ where }),
-      this.prisma.careEpisode.findMany({
-        where,
-        select: {
-          id: true,
-          serviceDate: true,
-          checkedInAt: true,
-          createdAt: true,
-        },
-      }),
+      this.prisma.$queryRaw<
+        {
+          id: string;
+          serviceDate: Date | null;
+          checkedInAt: Date | null;
+          createdAt: Date;
+        }[]
+      >(
+        q
+          ? Prisma.sql`
+              SELECT ce.id,
+                     ce.service_date AS "serviceDate",
+                     ce.checked_in_at AS "checkedInAt",
+                     ce.created_at AS "createdAt"
+              FROM care_episodes ce
+              INNER JOIN vehicles v ON v.id = ce.vehicle_id
+              WHERE ce.workshop_id = ${workshopId}::uuid
+                AND v.license_plate ILIKE ${`%${q}%`}
+              ORDER BY COALESCE(ce.service_date, ce.checked_in_at, ce.created_at) DESC,
+                       ce.created_at DESC
+              LIMIT ${safeLimit} OFFSET ${offset}
+            `
+          : Prisma.sql`
+              SELECT ce.id,
+                     ce.service_date AS "serviceDate",
+                     ce.checked_in_at AS "checkedInAt",
+                     ce.created_at AS "createdAt"
+              FROM care_episodes ce
+              WHERE ce.workshop_id = ${workshopId}::uuid
+              ORDER BY COALESCE(ce.service_date, ce.checked_in_at, ce.created_at) DESC,
+                       ce.created_at DESC
+              LIMIT ${safeLimit} OFFSET ${offset}
+            `,
+      ),
     ]);
 
-    // Orden D-070 en JS (coalesce desc + tiebreak createdAt desc) y slice
-    // de la página → ≤ limit ids. Página fuera de rango → slice vacío
-    // (200 con data: [], no 404 — mismo contrato que los listados existentes).
-    const pageRows = this.sortCareEpisodes(lightRows).slice(
-      (safePage - 1) * safeLimit,
-      safePage * safeLimit,
-    );
+    // El SQL ya devolvió solo la página; el sort defensivo mantiene el mismo
+    // tiebreak determinista si la query cambiara. Página fuera de rango →
+    // vacío (200 con data: [], no 404).
+    const pageRows = this.sortCareEpisodes(lightRows);
 
     if (pageRows.length === 0) {
       return {
@@ -217,6 +244,7 @@ export class ListCareEpisodesHandler {
             },
           },
         },
+        branch: { select: { workshopId: true, name: true } },
       },
     });
 

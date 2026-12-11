@@ -4,7 +4,10 @@ import {
   IsOptional,
   IsInt,
   IsArray,
+  IsIn,
 } from 'class-validator';
+
+export const ROLE_PRIORITY_VALUES = [100, 80, 50, 30] as const;
 
 export class UpdateRoleDto {
   @IsOptional()
@@ -17,7 +20,7 @@ export class UpdateRoleDto {
   description?: string;
 
   @IsOptional()
-  @IsInt()
+  @IsIn(ROLE_PRIORITY_VALUES)
   priority?: number;
 
   @IsOptional()

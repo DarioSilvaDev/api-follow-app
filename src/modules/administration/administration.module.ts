@@ -50,6 +50,15 @@ import { AddDealershipMemberHandler } from './commands/add-dealership-member/add
 import { UpdateDealershipMemberRoleHandler } from './commands/update-dealership-member-role/update-dealership-member-role.handler';
 import { RemoveDealershipMemberHandler } from './commands/remove-dealership-member/remove-dealership-member.handler';
 import { ListRolesHandler as ListDealershipRolesHandler } from '../dealerships/queries/list-roles/list-roles.handler';
+import { CreatePermissionHandler } from './commands/create-permission/create-permission.handler';
+import { UpdatePermissionHandler } from './commands/update-permission/update-permission.handler';
+import { DeletePermissionHandler } from './commands/delete-permission/delete-permission.handler';
+import { CreateRoleHandler as CreateWorkshopRoleHandler } from '../workshops/commands/create-role/create-role.handler';
+import { UpdateRoleHandler as UpdateWorkshopRoleHandler } from '../workshops/commands/update-role/update-role.handler';
+import { DeleteRoleHandler as DeleteWorkshopRoleHandler } from '../workshops/commands/delete-role/delete-role.handler';
+import { CreateRoleHandler as CreateDealershipRoleHandler } from '../dealerships/commands/create-role/create-role.handler';
+import { UpdateRoleHandler as UpdateDealershipRoleHandler } from '../dealerships/commands/update-role/update-role.handler';
+import { DeleteRoleHandler as DeleteDealershipRoleHandler } from '../dealerships/commands/delete-role/delete-role.handler';
 
 @Module({
   imports: [
@@ -111,6 +120,16 @@ import { ListRolesHandler as ListDealershipRolesHandler } from '../dealerships/q
     // C-6 / F-8: revoke admin reusa el handler del módulo de reclamos
     // (patrón de reuso cross-module de ListRolesHandler).
     RevokeClaimHandler,
+    // CRUD de permisos (solo super_admin) y roles de talleres/concesionarias.
+    CreatePermissionHandler,
+    UpdatePermissionHandler,
+    DeletePermissionHandler,
+    CreateWorkshopRoleHandler,
+    UpdateWorkshopRoleHandler,
+    DeleteWorkshopRoleHandler,
+    CreateDealershipRoleHandler,
+    UpdateDealershipRoleHandler,
+    DeleteDealershipRoleHandler,
   ],
 })
 export class AdministrationModule {}

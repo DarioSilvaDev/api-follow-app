@@ -21,7 +21,14 @@ import { ActiveContext } from '../../../common/context/decorators/current-contex
 import type { CurrentContext } from '../../../common/context/interfaces/current-context.interface';
 import { ContextGuard } from '../../../common/context/guards/context.guard';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
+import {
+  CleanupUploadsInterceptor,
+  TEMP_UPLOAD_DIR,
+} from '../../../common/uploads/temp-upload';
 import { Permissions } from '../../../common/decorators/permissions.decorator';
+import { ConditionalPermissions } from '../../../common/decorators/conditional-permissions.decorator';
+import { ConditionalPermissionsGuard } from '../../../common/guards/conditional-permissions.guard';
+import { PermissionResolver } from '../../../common/authorization/permission-resolver.service';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { WorkshopOnlyGuard } from '../../../common/guards/workshop-only.guard';
 import type { AuthenticatedUser } from '../../../common/types/auth.types';
@@ -89,6 +96,7 @@ export class CareEpisodesController {
     private readonly getCareEpisodeHandler: GetCareEpisodeHandler,
     private readonly attachCareEpisodeAttachmentsHandler: AttachCareEpisodeAttachmentsHandler,
     private readonly removeCareEpisodeAttachmentHandler: RemoveCareEpisodeAttachmentHandler,
+    private readonly permissionResolver: PermissionResolver,
   ) {}
 
   // ──────────────────────────────────────────────────────────
@@ -136,12 +144,14 @@ export class CareEpisodesController {
   @Permissions('care-episode.create')
   @UseInterceptors(
     FilesInterceptor('files', MAX_CHECK_IN_FILES, {
+      dest: TEMP_UPLOAD_DIR,
       limits: {
         fileSize: 5 * 1024 * 1024,
         files: MAX_CHECK_IN_FILES,
       },
       fileFilter: evidenceFileFilter,
     }),
+    CleanupUploadsInterceptor,
   )
   async checkIn(
     @Body() dto: CheckInDto,
@@ -206,12 +216,14 @@ export class CareEpisodesController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @UseInterceptors(
     FilesInterceptor('files', MAX_OWNER_CREATION_FILES, {
+      dest: TEMP_UPLOAD_DIR,
       limits: {
         fileSize: 5 * 1024 * 1024,
         files: MAX_OWNER_CREATION_FILES,
       },
       fileFilter: evidenceFileFilter,
     }),
+    CleanupUploadsInterceptor,
   )
   async createOwner(
     @Body() dto: CreateOwnerCareEpisodeDto,
@@ -266,6 +278,7 @@ export class CareEpisodesController {
   @UseGuards(WorkshopOnlyGuard, PermissionsGuard)
   @Permissions('care-episode.list')
   async list(
+    @CurrentUser() user: AuthenticatedUser,
     @ActiveContext() ctx: CurrentContext,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
@@ -278,12 +291,28 @@ export class CareEpisodesController {
         'This operation requires a WORKSHOP context',
       );
     }
+
+    // Fase C: `?signed=true` NO basta con `care-episode.list`. La miniatura
+    // presignada requiere además lectura de detalle + evidencia (o super_admin
+    // con membresía activa, garantizada por ContextGuard). Sin permiso se
+    // omite la proyección, no se 403: el contrato F-023 queda intacto.
+    let canSign = false;
+    if (signed === 'true') {
+      const effective = await this.permissionResolver.resolve(user.id, {
+        workshopId: ctx.workshopId,
+      });
+      canSign =
+        effective.systemRoles.includes('super_admin') ||
+        (effective.permissions.has('care-episode.detail.read') &&
+          effective.permissions.has('care-episode.attach'));
+    }
+
     return this.listCareEpisodesHandler.execute({
       workshopId: ctx.workshopId,
       page: page !== undefined ? Number(page) : undefined,
       limit: limit !== undefined ? Number(limit) : undefined,
       q,
-      signed: signed === 'true',
+      signed: canSign,
     });
   }
 
@@ -375,6 +404,8 @@ export class CareEpisodesController {
   // ?signed=true firma SOLO adjuntos activos.
 
   @Get(':id')
+  @UseGuards(ConditionalPermissionsGuard)
+  @ConditionalPermissions('WORKSHOP', 'care-episode.detail.read')
   async getDetail(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -398,9 +429,11 @@ export class CareEpisodesController {
   @Permissions('care-episode.attach')
   @UseInterceptors(
     FileInterceptor('files', {
+      dest: TEMP_UPLOAD_DIR,
       limits: { fileSize: 5 * 1024 * 1024, files: 5 },
       fileFilter: evidenceFileFilter,
     }),
+    CleanupUploadsInterceptor,
   )
   async attach(
     @Param('id') id: string,

@@ -18,6 +18,8 @@ import { ListAppointmentsHandler } from './queries/list-appointments/list-appoin
 import { GetWorkOrderHandler } from './queries/get-work-order/get-work-order.handler';
 import { ListWorkOrdersHandler } from './queries/list-work-orders/list-work-orders.handler';
 import { GetVehicleServiceHistoryHandler } from './queries/get-vehicle-service-history/get-vehicle-service-history.handler';
+import { EstimateStatusPermissionsGuard } from './guards/estimate-status-permissions.guard';
+import { EstimateGateService } from './services/estimate-gate.service';
 
 @Module({
   imports: [AuthorizationModule],
@@ -38,6 +40,8 @@ import { GetVehicleServiceHistoryHandler } from './queries/get-vehicle-service-h
     GetWorkOrderHandler,
     ListWorkOrdersHandler,
     GetVehicleServiceHistoryHandler,
+    EstimateStatusPermissionsGuard,
+    EstimateGateService,
     { provide: MAINTENANCE_REPOSITORY, useClass: PrismaMaintenanceRepository },
   ],
   exports: [MAINTENANCE_REPOSITORY],

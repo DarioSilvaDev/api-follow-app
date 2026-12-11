@@ -6,6 +6,7 @@ import {
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { UpdateBrandCommand } from './update-brand.command';
 import { BrandResponseDto } from '../../dto/brand-response.dto';
+import { CatalogCache } from '../../../../common/cache/catalog-cache';
 
 function slugify(text: string): string {
   return text
@@ -17,7 +18,10 @@ function slugify(text: string): string {
 
 @Injectable()
 export class UpdateBrandHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly catalog: CatalogCache,
+  ) {}
 
   async execute(command: UpdateBrandCommand): Promise<BrandResponseDto> {
     const { id, dto } = command;
@@ -47,6 +51,7 @@ export class UpdateBrandHandler {
       data,
     });
 
+    this.catalog.invalidate('catalog:vehicle:');
     return BrandResponseDto.from(updated);
   }
 }

@@ -10,6 +10,8 @@ import {
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { CareEpisodesController } from './care-episodes.controller';
 import { PERMISSIONS_KEY } from '../../../common/decorators/permissions.decorator';
+import { CONDITIONAL_PERMISSIONS_KEY } from '../../../common/decorators/conditional-permissions.decorator';
+import { ConditionalPermissionsGuard } from '../../../common/guards/conditional-permissions.guard';
 import { ContextGuard } from '../../../common/context/guards/context.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { WorkshopOnlyGuard } from '../../../common/guards/workshop-only.guard';
@@ -58,6 +60,20 @@ describe('CareEpisodesController — F-020 guard matrix', () => {
     )[method] as object | undefined;
     return target
       ? (Reflect.getMetadata(PERMISSIONS_KEY, target) as string[] | undefined)
+      : undefined;
+  }
+
+  function conditionalPermissionsFor(method: string):
+    | { contextType: string; permissions: string[] }
+    | undefined {
+    const target = (
+      CareEpisodesController.prototype as Record<string, unknown>
+    )[method] as object | undefined;
+    return target
+      ? (Reflect.getMetadata(
+          CONDITIONAL_PERMISSIONS_KEY,
+          target,
+        ) as { contextType: string; permissions: string[] } | undefined)
       : undefined;
   }
 
@@ -176,10 +192,22 @@ describe('CareEpisodesController — F-020 guard matrix', () => {
       memberId: 'member-1',
       roleId: 'role-1',
     } as const;
-    const fakeController = { listCareEpisodesHandler: listHandler };
+    const fakeController = {
+      listCareEpisodesHandler: listHandler,
+      permissionResolver: {
+        resolve: jest.fn().mockResolvedValue({
+          systemRoles: [],
+          permissions: new Set([
+            'care-episode.detail.read',
+            'care-episode.attach',
+          ]),
+        }),
+      },
+    };
 
     await CareEpisodesController.prototype.list.call(
       fakeController,
+      { id: 'user-1', email: 'u@test.com' },
       ctx,
       '1',
       '5',
@@ -207,11 +235,15 @@ describe('CareEpisodesController — F-020 guard matrix', () => {
       memberId: 'member-1',
       roleId: 'role-1',
     } as const;
-    const fakeController = { listCareEpisodesHandler: listHandler };
+    const fakeController = {
+      listCareEpisodesHandler: listHandler,
+      permissionResolver: { resolve: jest.fn() },
+    };
 
     for (const signed of [undefined, 'false', 'TRUE']) {
       await CareEpisodesController.prototype.list.call(
         fakeController,
+        { id: 'user-1', email: 'u@test.com' },
         ctx,
         undefined,
         undefined,
@@ -219,6 +251,7 @@ describe('CareEpisodesController — F-020 guard matrix', () => {
         signed,
       );
     }
+    expect(fakeController.permissionResolver.resolve).not.toHaveBeenCalled();
 
     expect(listHandler.execute).toHaveBeenCalledTimes(3);
     const calls = listHandler.execute.mock.calls as unknown[][];
@@ -231,6 +264,42 @@ describe('CareEpisodesController — F-020 guard matrix', () => {
         signed: false,
       });
     }
+  });
+
+  it('GET list con signed=true pero sin permiso de evidencia NO firma (Fase C)', async () => {
+    const listHandler = {
+      execute: jest.fn().mockResolvedValue({ data: [], meta: {} }),
+    };
+    const ctx = {
+      type: 'WORKSHOP',
+      userId: 'user-1',
+      workshopId: 'w-1',
+      memberId: 'member-1',
+      roleId: 'role-1',
+    } as const;
+    const fakeController = {
+      listCareEpisodesHandler: listHandler,
+      permissionResolver: {
+        resolve: jest.fn().mockResolvedValue({
+          systemRoles: [],
+          permissions: new Set(['care-episode.list', 'care-episode.detail.read']),
+        }),
+      },
+    };
+
+    await CareEpisodesController.prototype.list.call(
+      fakeController,
+      { id: 'user-1', email: 'u@test.com' },
+      ctx,
+      undefined,
+      undefined,
+      undefined,
+      'true',
+    );
+
+    expect(listHandler.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ signed: false }),
+    );
   });
 
   // ──────────────────────────────────────────────────────
@@ -293,14 +362,19 @@ describe('CareEpisodesController — F-020 guard matrix', () => {
   // GET :id (S1 — detail con proyección por actor)
   // ──────────────────────────────────────────────────────
 
-  it('GET :id (getDetail) has NO method-level guards (JwtAuthGuard + ContextGuard from class, authorization in handler)', () => {
+  it('GET :id (getDetail) carries ConditionalPermissionsGuard but NOT WorkshopOnlyGuard/PermissionsGuard', () => {
     const guards = methodGuards('getDetail');
+    expect(guards).toContain(ConditionalPermissionsGuard);
     expect(guards).not.toContain(WorkshopOnlyGuard);
     expect(guards).not.toContain(PermissionsGuard);
   });
 
-  it('GET :id (getDetail) has NO permission requirement', () => {
+  it('GET :id (getDetail) requires care-episode.detail.read ONLY in WORKSHOP context', () => {
     expect(permissionsFor('getDetail')).toBeUndefined();
+    expect(conditionalPermissionsFor('getDetail')).toEqual({
+      contextType: 'WORKSHOP',
+      permissions: ['care-episode.detail.read'],
+    });
   });
 
   // ──────────────────────────────────────────────────────

@@ -131,6 +131,20 @@ const permissions = [
   },
   {
     module: 'workshop',
+    resource: 'specialties',
+    action: 'list',
+    code: 'workshop.specialties.list',
+    description: 'List workshop specialties',
+  },
+  {
+    module: 'workshop',
+    resource: 'roles',
+    action: 'list',
+    code: 'workshop.roles.list',
+    description: 'List workshop roles',
+  },
+  {
+    module: 'workshop',
     resource: 'roles',
     action: 'create',
     code: 'workshop.roles.create',
@@ -232,6 +246,20 @@ const permissions = [
   {
     module: 'member',
     resource: 'member',
+    action: 'list',
+    code: 'member.list',
+    description: 'List workshop members',
+  },
+  {
+    module: 'member',
+    resource: 'invitation',
+    action: 'list',
+    code: 'member.invitation.list',
+    description: 'List workshop invitations',
+  },
+  {
+    module: 'member',
+    resource: 'member',
     action: 'invite',
     code: 'member.invite',
     description: 'Invite new members',
@@ -272,6 +300,20 @@ const permissions = [
     code: 'appointment.cancel',
     description: 'Cancel appointments',
   },
+  {
+    module: 'appointment',
+    resource: 'appointment',
+    action: 'list',
+    code: 'appointment.list',
+    description: 'List appointments',
+  },
+  {
+    module: 'appointment',
+    resource: 'appointment',
+    action: 'read',
+    code: 'appointment.read',
+    description: 'Read appointment details',
+  },
 
   {
     module: 'estimate',
@@ -281,11 +323,27 @@ const permissions = [
     description: 'Create estimates',
   },
   {
+    // Legacy: sin asignación a roles sistémicos desde v1.1 (se conserva la
+    // fila porque roles personalizados podrían seguir usándola).
     module: 'estimate',
     resource: 'estimate',
     action: 'approve',
     code: 'estimate.approve',
-    description: 'Approve estimates',
+    description: 'Approve estimates (legacy)',
+  },
+  {
+    module: 'estimate',
+    resource: 'estimate',
+    action: 'validate',
+    code: 'estimate.validate',
+    description: 'Validate and send estimates',
+  },
+  {
+    module: 'estimate',
+    resource: 'estimate',
+    action: 'authorize',
+    code: 'estimate.authorize',
+    description: 'Authorize the commercial outcome of an estimate',
   },
   {
     module: 'estimate',
@@ -334,6 +392,13 @@ const permissions = [
   {
     module: 'care-episode',
     resource: 'care-episode',
+    action: 'detail.read',
+    code: 'care-episode.detail.read',
+    description: 'Read care episode details',
+  },
+  {
+    module: 'care-episode',
+    resource: 'care-episode',
     action: 'close',
     code: 'care-episode.close',
     description: 'Close care episodes (workshop check-out)',
@@ -374,6 +439,20 @@ const permissions = [
     action: 'create',
     code: 'workorder.create',
     description: 'Create work orders',
+  },
+  {
+    module: 'workorder',
+    resource: 'workorder',
+    action: 'list',
+    code: 'workorder.list',
+    description: 'List work orders',
+  },
+  {
+    module: 'workorder',
+    resource: 'workorder',
+    action: 'read',
+    code: 'workorder.read',
+    description: 'Read work order details',
   },
   {
     module: 'workorder',
@@ -500,6 +579,13 @@ const permissions = [
   {
     module: 'admin',
     resource: 'workshops',
+    action: 'roles.manage',
+    code: 'admin.workshops.roles.manage',
+    description: 'Create, update and delete workshop roles',
+  },
+  {
+    module: 'admin',
+    resource: 'workshops',
     action: 'branches',
     code: 'admin.workshops.branches',
     description: 'Manage workshop branches and business hours',
@@ -569,6 +655,13 @@ const permissions = [
   },
   {
     module: 'admin',
+    resource: 'dealerships',
+    action: 'roles.manage',
+    code: 'admin.dealerships.roles.manage',
+    description: 'Create, update and delete dealership roles',
+  },
+  {
+    module: 'admin',
     resource: 'specialties',
     action: 'list',
     code: 'admin.specialties.list',
@@ -611,6 +704,20 @@ const permissions = [
   },
   {
     module: 'admin',
+    resource: 'emails',
+    action: 'list',
+    code: 'admin.emails.list',
+    description: 'List email delivery records',
+  },
+  {
+    module: 'admin',
+    resource: 'emails',
+    action: 'read',
+    code: 'admin.emails.read',
+    description: 'View email delivery details',
+  },
+  {
+    module: 'admin',
     resource: 'vehicle-claims',
     action: 'manage',
     code: 'admin.vehicle-claims.manage',
@@ -629,6 +736,27 @@ const permissions = [
     action: 'manage',
     code: 'admin.permissions.manage',
     description: 'Modify role permissions',
+  },
+  {
+    module: 'admin',
+    resource: 'permissions',
+    action: 'create',
+    code: 'admin.permissions.create',
+    description: 'Create permissions in the catalog',
+  },
+  {
+    module: 'admin',
+    resource: 'permissions',
+    action: 'update',
+    code: 'admin.permissions.update',
+    description: 'Update permissions in the catalog',
+  },
+  {
+    module: 'admin',
+    resource: 'permissions',
+    action: 'delete',
+    code: 'admin.permissions.delete',
+    description: 'Delete permissions from the catalog',
   },
   {
     module: 'admin',
@@ -806,8 +934,15 @@ const systemRolePermissions: Record<SystemRoleType, string[]> = {
     'admin.vehicle-catalog.models.read',
     'admin.vehicle-catalog.versions.list',
     'admin.vehicle-catalog.versions.read',
+    'admin.emails.list',
+    'admin.emails.read',
   ],
-  [SystemRoleType.support]: ['admin.users.list'],
+  // A-2/TL-10: los registros de entrega son de lectura para soporte también.
+  [SystemRoleType.support]: [
+    'admin.users.list',
+    'admin.emails.list',
+    'admin.emails.read',
+  ],
   [SystemRoleType.user]: [],
 };
 
@@ -831,25 +966,34 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'member.invite',
     'member.role.update',
     'member.remove',
+    'member.list',
+    'member.invitation.list',
     // workshop
     'workshop.update',
     'workshop.branch.create',
     'workshop.hours.set',
     'workshop.specialties.manage',
+    'workshop.specialties.list',
     'workshop.roles.create',
     'workshop.roles.update',
     'workshop.roles.delete',
+    'workshop.roles.list',
     // appointments
     'appointment.create',
     'appointment.update',
     'appointment.cancel',
+    'appointment.list',
+    'appointment.read',
     // work orders
     'workorder.create',
     'workorder.close',
     'workorder.item.add',
+    'workorder.list',
+    'workorder.read',
     // estimates
     'estimate.create',
-    'estimate.approve',
+    'estimate.validate',
+    'estimate.authorize',
     'estimate.convert',
     // service records
     'service-record.create',
@@ -861,11 +1005,11 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'care-episode.attach',
     // care episodes (workshop listing — F-023)
     'care-episode.list',
+    'care-episode.detail.read',
     // care episodes (check-out / close)
     'care-episode.close',
     // history
     'history.view',
-    'history.share',
     // vehicle claim (reclamo del propietario)
     'vehicle-claim.create',
     'vehicle-claim.list',
@@ -873,12 +1017,16 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'vehicle-claim.revoke',
   ],
   mechanic: [
-    'appointment.create',
+    'workshop.specialties.list',
+    'appointment.list',
+    'appointment.read',
     'workorder.create',
     'workorder.close',
     'workorder.item.add',
+    'workorder.list',
+    'workorder.read',
     'estimate.create',
-    'estimate.approve',
+    'estimate.validate',
     'estimate.convert',
     'service-record.create',
     'care-episode.create',
@@ -886,6 +1034,7 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'care-episode.attach',
     // care episodes (workshop listing — F-023; NO employee, fuera de alcance MVP)
     'care-episode.list',
+    'care-episode.detail.read',
     // care episodes (check-out / close)
     'care-episode.close',
     'history.view',
@@ -895,12 +1044,14 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
   ],
   employee: [
     'appointment.create',
-    'history.view',
     'appointment.update',
     'appointment.cancel',
-    // care episodes (check-out / close — decisión 2026-11-17: cualquier
-    // miembro activo del taller puede cerrar una atención)
-    'care-episode.close',
+    'appointment.list',
+    'appointment.read',
+    'history.view',
+    'care-episode.create',
+    'care-episode.list',
+    'care-episode.detail.read',
   ],
 };
 
@@ -1008,7 +1159,13 @@ async function seedSystemRoles() {
 }
 
 async function seedUsers() {
-  const password = await bcrypt.hash('Seeder123!', 10);
+  const seedPassword = process.env.SEED_PASSWORD;
+  if (!seedPassword) {
+    throw new Error(
+      'SEED_PASSWORD environment variable is required to seed users',
+    );
+  }
+  const password = await bcrypt.hash(seedPassword, 10);
 
   // R1 (PM): el seed ya NO crea usuarios con rol system `admin` ni `support`.
   // Solo 1 super_admin (super@admin.com) + usuarios `user`. Los admin/support
@@ -2080,7 +2237,7 @@ async function seedUsers() {
   }
 
   const count = await prisma.user.count();
-  console.log(`  ✓ ${count} users seeded (password: Seeder123!)`);
+  console.log(`  ✓ ${count} users seeded`);
 }
 
 // Mapa code-de-taller → taxId, compartido entre seedWorkshops y
@@ -5115,7 +5272,7 @@ async function seedVehicleClaimPermissions() {
  * desde la plataforma (`POST /api/admin/vehicle-claims/:id/revoke`).
  *
  * Autocontenido, igual que `seedVehicleClaimPermissions`
- * (`seedPermissions()`/`seedSystemRoles()` están desactivados en `main()`).
+ * (`seedPermissions()`/`seedSystemRoles()` están activos en `main()`).
  * Se linkea sólo a `super_admin` (espejo de
  * `systemRolePermissions.super_admin = permissions.map(p => p.code)`); en MVP
  * NO se asigna al system role `admin` ni a roles de taller (contrato
@@ -5160,7 +5317,7 @@ async function seedAdminVehicleClaimPermission() {
  * `/api/admin/dealerships/:id/members`.
  *
  * Autocontenido, igual que `seedAdminVehicleClaimPermission`
- * (`seedPermissions()`/`seedSystemRoles()` están desactivados en `main()`).
+ * (`seedPermissions()`/`seedSystemRoles()` están activos en `main()`).
  * Se linkea a `super_admin` y a `admin` (espejo de `admin.workshops.members`,
  * que ambos system roles poseen).
  */
@@ -5195,34 +5352,100 @@ async function seedAdminDealershipMembersPermission() {
   console.log('  ✓ admin.dealerships.members seeded (super_admin, admin)');
 }
 
+/**
+ * Permisos de gestión de roles de tenant y del catálogo de permisos desde el
+ * panel admin (`/api/admin/workshops/:id/roles`,
+ * `/api/admin/dealerships/:id/roles`, `/api/admin/permissions`).
+ *
+ * Por decisión de producto solo `super_admin` los posee: el rol `admin` NO los
+ * recibe. Autocontenido porque `seedPermissions()`/`seedSystemRoles()` están
+ * activos en `main()`.
+ */
+async function seedAdminRoleManagementPermissions() {
+  const definitions = [
+    {
+      module: 'admin',
+      resource: 'workshops',
+      action: 'roles.manage',
+      code: 'admin.workshops.roles.manage',
+      description: 'Create, update and delete workshop roles',
+    },
+    {
+      module: 'admin',
+      resource: 'dealerships',
+      action: 'roles.manage',
+      code: 'admin.dealerships.roles.manage',
+      description: 'Create, update and delete dealership roles',
+    },
+    {
+      module: 'admin',
+      resource: 'permissions',
+      action: 'create',
+      code: 'admin.permissions.create',
+      description: 'Create permissions in the catalog',
+    },
+    {
+      module: 'admin',
+      resource: 'permissions',
+      action: 'update',
+      code: 'admin.permissions.update',
+      description: 'Update permissions in the catalog',
+    },
+    {
+      module: 'admin',
+      resource: 'permissions',
+      action: 'delete',
+      code: 'admin.permissions.delete',
+      description: 'Delete permissions from the catalog',
+    },
+  ];
+
+  const superAdmin = await prisma.systemRole.findUnique({
+    where: { type: SystemRoleType.super_admin },
+  });
+
+  for (const definition of definitions) {
+    const permission = await prisma.permission.upsert({
+      where: { code: definition.code },
+      update: {},
+      create: definition,
+    });
+
+    if (superAdmin) {
+      await prisma.systemRolePermission.upsert({
+        where: {
+          roleId_permissionId: {
+            roleId: superAdmin.id,
+            permissionId: permission.id,
+          },
+        },
+        update: {},
+        create: { roleId: superAdmin.id, permissionId: permission.id },
+      });
+    }
+  }
+
+  console.log(
+    `  ✓ ${definitions.length} admin role-management permissions seeded (super_admin)`,
+  );
+}
+
 async function main() {
   console.log('\n🌱 Seeding database...\n');
 
-  // await seedPermissions();
-  // await seedSystemRoles();
+  await seedPermissions();
+  await seedSystemRoles();
 
   await seedVehicleModelsAndVersions();
+  await seedSpecialties();
   await seedServiceTypes();
-  await seedCareEpisodeClosePermission();
+
+  // Permisos adicionales; ninguno crea talleres, concesionarias ni usuarios.
+  await seedSystemWorkshopRolePermissions();
   await seedVehicleClaimPermissions();
   await seedAdminVehicleClaimPermission();
   await seedAdminDealershipMembersPermission();
-
-  //// await seedUsers();
-  //// await seedWorkshops();
-  //// await seedSystemWorkshopRolePermissions();
-  //// await seedDealerships();
-  //// await seedSystemDealershipRolePermissions();
-
-  // await seedSpecialties();
-
-  //// await seedWorkshopSpecialties();
-  //// await seedVehicles();
-  //// await seedTransfers();
-  //// await seedTransferEvents();
-  //// await seedOwnerships();
-  //// await seedMileages();
-  //// await seedCareEpisodes();
+  await seedAdminRoleManagementPermissions();
 
   console.log('\n✅ Seed completed successfully\n');
 }

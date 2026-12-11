@@ -21,6 +21,15 @@ export const ERROR_CODES = {
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   // D-106 wizard de onboarding: la cuenta autenticada NO es la invitada.
   AUTH_REQUIRED: 'AUTH_REQUIRED',
+  // Validación JWT (401): el request traía access token (header/cookie) o al
+  // menos refresh cookie, pero el access token no es utilizable (expirado,
+  // firma inválida o usuario ya no válido). El frontend puede intentar
+  // POST /auth/refresh antes de descartar la sesión.
+  ACCESS_TOKEN_EXPIRED: 'ACCESS_TOKEN_EXPIRED',
+  // GET /auth/me (401): el access token era válido pero el usuario de la
+  // sesión ya no existe. El refresh re-firma para el mismo userId inexistente:
+  // no puede recuperarlo → terminal, ir a login sin reintentar.
+  SESSION_INVALID: 'SESSION_INVALID',
   // D-106 wizard de onboarding: token inválido / vencido / usado / cancelado.
   INVITATION_INVALID: 'INVITATION_INVALID',
   INVITATION_EXPIRED: 'INVITATION_EXPIRED',

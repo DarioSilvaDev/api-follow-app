@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
@@ -225,8 +226,15 @@ export class DealershipsController {
    */
   @Get(':id/vehicles')
   @UseGuards(DealershipGuard)
-  async getVehicles(@Param('id') dealershipId: string) {
-    return this.getDealershipVehiclesHandler.execute(dealershipId);
+  async getVehicles(
+    @Param('id') dealershipId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.getDealershipVehiclesHandler.execute(dealershipId, {
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
   }
 
   /**

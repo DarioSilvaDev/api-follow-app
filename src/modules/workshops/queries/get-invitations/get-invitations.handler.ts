@@ -12,13 +12,21 @@ export class GetInvitationsHandler {
     });
     if (!workshop) throw new NotFoundException('Workshop', workshopId);
 
+    // Fase C: proyección de lectura. `token` y los datos de `invitedBy` no
+    // salen del repo (defense in depth además de `fromList` en el controller).
     return this.prisma.workshopInvitation.findMany({
       where: { workshopId },
-      include: {
+      select: {
+        id: true,
+        workshopId: true,
+        roleId: true,
+        invitedById: true,
+        email: true,
+        expiresAt: true,
+        status: true,
+        acceptedAt: true,
+        createdAt: true,
         role: { select: { id: true, code: true, name: true } },
-        invitedBy: {
-          select: { id: true, firstName: true, lastName: true, email: true },
-        },
       },
       orderBy: { createdAt: 'desc' },
     });

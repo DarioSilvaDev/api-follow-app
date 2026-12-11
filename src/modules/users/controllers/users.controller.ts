@@ -22,6 +22,8 @@ import { GetUserHandler } from '../queries/get-user/get-user.handler';
 import { ListUsersHandler } from '../queries/list-users/list-users.handler';
 import { SearchUsersHandler } from '../queries/search-users/search-users.handler';
 import { JwtAuthGuard } from '../../auth/strategies/jwt-auth.guard';
+import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import { Permissions } from '../../../common/decorators/permissions.decorator';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../../../common/types/auth.types';
 import { GetMyAliasHandler } from '../queries/get-my-alias/get-my-alias.handler';
@@ -51,6 +53,8 @@ export class UsersController {
   ) {}
 
   @Post()
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.users.manage')
   async create(@Body() dto: CreateUserDto) {
     const user = await this.createUserHandler.execute(
       new CreateUserCommand(dto),
@@ -59,11 +63,15 @@ export class UsersController {
   }
 
   @Get()
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.users.list')
   async findAll(@Query('page') page?: number, @Query('limit') limit?: number) {
     return this.listUsersHandler.execute({ page, limit });
   }
 
   @Get('search')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.users.list')
   async search(
     @Query('q') q: string,
     @Query('page') page?: number,
@@ -115,12 +123,16 @@ export class UsersController {
   }
 
   @Get(':id')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.users.read')
   async findOne(@Param('id') id: string) {
     const user = await this.getUserHandler.execute(id);
     return UserResponseDto.from(user);
   }
 
   @Patch(':id')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.users.manage')
   async update(@Param('id') id: string, @Body() dto: UpdateUserDto) {
     const user = await this.updateUserHandler.execute(
       new UpdateUserCommand(id, dto),
@@ -129,6 +141,8 @@ export class UsersController {
   }
 
   @Delete(':id')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.users.delete')
   async remove(@Param('id') id: string) {
     await this.deleteUserHandler.execute(new DeleteUserCommand(id));
   }

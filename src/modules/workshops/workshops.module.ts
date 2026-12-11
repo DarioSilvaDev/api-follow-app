@@ -29,6 +29,8 @@ import { CreateRoleHandler } from './commands/create-role/create-role.handler';
 import { UpdateRoleHandler } from './commands/update-role/update-role.handler';
 import { DeleteRoleHandler } from './commands/delete-role/delete-role.handler';
 import { ListRolesHandler } from './queries/list-roles/list-roles.handler';
+import { ListAssignablePermissionsHandler } from './queries/list-assignable-permissions/list-assignable-permissions.handler';
+import { WorkshopAuditService } from './audit/workshop-audit.service';
 import { WizardValidationHandler } from './queries/wizard-validation/wizard-validation.handler';
 import { WizardClaimHandler } from './commands/wizard-claim/wizard-claim.handler';
 import { WorkshopInvitationEmailListener } from './listeners/workshop-invitation-email.listener';
@@ -72,10 +74,13 @@ import { envs } from '../../config/envs';
     UpdateRoleHandler,
     DeleteRoleHandler,
     ListRolesHandler,
+    ListAssignablePermissionsHandler,
+    WorkshopAuditService,
     WizardValidationHandler,
     WizardClaimHandler,
     WorkshopInvitationEmailListener,
     WorkshopClaimedEmailListener,
   ],
+  exports: [WorkshopAuditService],
 })
 export class WorkshopsModule {}

@@ -65,6 +65,15 @@ export class UpdateRolePermissionsHandler {
       ),
     );
 
-    this.permissionCache.clear();
+    // R7: invalidar solo a los usuarios con este system role (antes clear()
+    // global, que además no distinguía ámbitos). invalidateUser cubre la
+    // clave global y todas las scoped del usuario.
+    const assignments = await this.prisma.systemRoleAssignment.findMany({
+      where: { roleId: command.roleId },
+      select: { userId: true },
+    });
+    for (const assignment of assignments) {
+      this.permissionCache.invalidateUser(assignment.userId);
+    }
   }
 }
