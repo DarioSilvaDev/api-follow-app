@@ -9,6 +9,7 @@ import helmet from 'helmet';
 import * as express from 'express';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { resolveCorsOrigins } from './common/utils/cors-origins';
+import { captureResendWebhookRawBody } from './common/utils/raw-body';
 import { ObserveInstrument } from './observe';
 
 async function bootstrap() {
@@ -78,7 +79,16 @@ async function bootstrap() {
   // P-1: los uploads van por multipart (multer, con sus propios límites), no
   // por JSON; 1 MB alcanza para cualquier body JSON/urlencoded legítimo y
   // reduce el costo de parseo antes de los guards.
-  app.use(express.json({ limit: '1mb' }));
+  // TL-2: el webhook de Resend se verifica con la firma Svix sobre el cuerpo
+  // CRUDO. El `verify` retiene el buffer SOLO para esa ruta; el resto no paga
+  // el costo de memoria. No se usa `rawBody: true` de Nest porque este parser
+  // manual corre antes y consume el body (Nest nunca llegaría a verlo).
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => captureResendWebhookRawBody(req, buf),
+    }),
+  );
   app.use(express.urlencoded({ limit: '1mb', extended: true }));
   app.use(cookieParser());
   app.setGlobalPrefix('api');

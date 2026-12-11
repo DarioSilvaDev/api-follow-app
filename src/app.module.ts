@@ -29,6 +29,7 @@ import { AdministrationModule } from './modules/administration/administration.mo
 import { VehicleCatalogModule } from './modules/vehicle-catalog/vehicle-catalog.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { VehicleClaimsModule } from './modules/vehicle-claims/vehicle-claims.module';
+import { EmailDeliveryModule } from './modules/email-delivery/email-delivery.module';
 import { envs } from './config/envs';
 
 @Module({
@@ -155,6 +156,9 @@ import { envs } from './config/envs';
     VehicleCatalogModule,
     DashboardModule,
     VehicleClaimsModule,
+    // Observabilidad de entrega de emails: webhook público de Resend
+    // (`POST /api/webhooks/resend`) + consulta admin (`GET /api/admin/emails`).
+    EmailDeliveryModule,
   ],
   controllers: [AppController],
   providers: [
