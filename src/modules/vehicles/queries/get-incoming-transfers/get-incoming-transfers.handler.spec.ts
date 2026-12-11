@@ -1,9 +1,10 @@
 import { GetIncomingTransfersHandler } from './get-incoming-transfers.handler';
+import { PrismaService } from '../../../../common/database/prisma.service';
 
 describe('GetIncomingTransfersHandler — D-078 symmetric contract (no PII)', () => {
   let handler: GetIncomingTransfersHandler;
   let prismaMock: {
-    vehicleTransfer: { findMany: jest.Mock };
+    vehicleTransfer: { findMany: jest.Mock; count: jest.Mock };
   };
 
   const vehicle = {
@@ -26,9 +27,14 @@ describe('GetIncomingTransfersHandler — D-078 symmetric contract (no PII)', ()
 
   beforeEach(() => {
     prismaMock = {
-      vehicleTransfer: { findMany: jest.fn() },
+      vehicleTransfer: {
+        findMany: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
+      },
     };
-    handler = new GetIncomingTransfersHandler(prismaMock as any);
+    handler = new GetIncomingTransfersHandler(
+      prismaMock as unknown as PrismaService,
+    );
   });
 
   it('passes through fromUser/toUser with symmetric { id, firstName, lastName, alias }', async () => {
@@ -44,24 +50,25 @@ describe('GetIncomingTransfersHandler — D-078 symmetric contract (no PII)', ()
         toUser: { id: 'u-yo', firstName: 'Yo', lastName: 'Mismo', alias: null },
       },
     ]);
+    prismaMock.vehicleTransfer.count.mockResolvedValue(1);
 
     const result = await handler.execute('u-yo');
 
-    expect(result).toHaveLength(1);
-    expect(result[0].fromUser).toEqual({
+    expect(result.data).toHaveLength(1);
+    expect(result.data[0].fromUser).toEqual({
       id: 'u-ana',
       firstName: 'Ana',
       lastName: 'Pérez',
       alias: 'ana_p',
     });
-    expect(result[0].toUser).toEqual({
+    expect(result.data[0].toUser).toEqual({
       id: 'u-yo',
       firstName: 'Yo',
       lastName: 'Mismo',
       alias: null,
     });
     // Vehicle shape is preserved unchanged.
-    expect(result[0].vehicle).toEqual(vehicle);
+    expect(result.data[0].vehicle).toEqual(vehicle);
   });
 
   it('requests alias in the Prisma select and never requests email ({ id, firstName, lastName, alias })', async () => {
@@ -113,21 +120,131 @@ describe('GetIncomingTransfersHandler — D-078 symmetric contract (no PII)', ()
     expect(JSON.stringify(result)).not.toMatch(/email/i);
   });
 
-  it('returns [] when there are no transfers', async () => {
+  it('returns empty data and zeroed meta when there are no transfers', async () => {
     prismaMock.vehicleTransfer.findMany.mockResolvedValue([]);
 
     const result = await handler.execute('u-yo');
 
-    expect(result).toEqual([]);
+    expect(result.data).toEqual([]);
+    expect(result.meta).toEqual({
+      total: 0,
+      page: 1,
+      limit: 20,
+      totalPages: 0,
+    });
   });
 
-  it('filters by toUserId and orders by createdAt desc', async () => {
+  it('filters by toUserId, orders by createdAt desc and counts with the same where', async () => {
     prismaMock.vehicleTransfer.findMany.mockResolvedValue([]);
 
     await handler.execute('u-yo');
 
     const arg = prismaMock.vehicleTransfer.findMany.mock.calls[0][0];
     expect(arg.where).toEqual({ toUserId: 'u-yo' });
-    expect(arg.orderBy).toEqual({ createdAt: 'desc' });
+    expect(arg.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }]);
+    expect(prismaMock.vehicleTransfer.count).toHaveBeenCalledWith({
+      where: { toUserId: 'u-yo' },
+    });
+  });
+
+  describe('pagination (M-8)', () => {
+    it('applies defaults: page 1, limit 20, skip 0, take 20', async () => {
+      prismaMock.vehicleTransfer.findMany.mockResolvedValue([]);
+
+      const result = await handler.execute('u-yo');
+
+      const arg = prismaMock.vehicleTransfer.findMany.mock.calls[0][0];
+      expect(arg.skip).toBe(0);
+      expect(arg.take).toBe(20);
+      expect(result.meta).toEqual({
+        total: 0,
+        page: 1,
+        limit: 20,
+        totalPages: 0,
+      });
+    });
+
+    it('computes skip/take and meta for a custom page/limit', async () => {
+      prismaMock.vehicleTransfer.findMany.mockResolvedValue([]);
+      prismaMock.vehicleTransfer.count.mockResolvedValue(11);
+
+      const result = await handler.execute('u-yo', { page: 3, limit: 5 });
+
+      const arg = prismaMock.vehicleTransfer.findMany.mock.calls[0][0];
+      expect(arg.skip).toBe(10);
+      expect(arg.take).toBe(5);
+      expect(result.meta).toEqual({
+        total: 11,
+        page: 3,
+        limit: 5,
+        totalPages: 3,
+      });
+    });
+
+    it('clamps page to >= 1 and limit to 1..MAX_PAGE_SIZE', async () => {
+      prismaMock.vehicleTransfer.findMany.mockResolvedValue([]);
+
+      const result = await handler.execute('u-yo', {
+        page: 0,
+        limit: 1000,
+      });
+
+      const arg = prismaMock.vehicleTransfer.findMany.mock.calls[0][0];
+      expect(arg.skip).toBe(0);
+      expect(arg.take).toBe(100);
+      expect(result.meta.page).toBe(1);
+      expect(result.meta.limit).toBe(100);
+
+      await handler.execute('u-yo', { page: -5, limit: 0 });
+
+      const arg2 = prismaMock.vehicleTransfer.findMany.mock.calls[1][0];
+      expect(arg2.skip).toBe(0);
+      expect(arg2.take).toBe(1);
+    });
+
+    it('falls back to defaults for non-numeric query strings (?page=abc)', async () => {
+      prismaMock.vehicleTransfer.findMany.mockResolvedValue([]);
+
+      const result = await handler.execute('u-yo', {
+        page: 'abc',
+        limit: 'xyz',
+      });
+
+      const arg = prismaMock.vehicleTransfer.findMany.mock.calls[0][0];
+      expect(arg.skip).toBe(0);
+      expect(arg.take).toBe(20);
+      expect(result.meta.page).toBe(1);
+      expect(result.meta.limit).toBe(20);
+    });
+
+    it('truncates numeric strings and fractions', async () => {
+      prismaMock.vehicleTransfer.findMany.mockResolvedValue([]);
+
+      const result = await handler.execute('u-yo', {
+        page: '2.9',
+        limit: '7.8',
+      });
+
+      const arg = prismaMock.vehicleTransfer.findMany.mock.calls[0][0];
+      expect(arg.skip).toBe(7);
+      expect(arg.take).toBe(7);
+      expect(result.meta.page).toBe(2);
+      expect(result.meta.limit).toBe(7);
+    });
+
+    it('returns 200 with empty data for a page out of range', async () => {
+      prismaMock.vehicleTransfer.findMany.mockResolvedValue([]);
+      prismaMock.vehicleTransfer.count.mockResolvedValue(5);
+
+      const result = await handler.execute('u-yo', { page: 3, limit: 20 });
+
+      expect(result.data).toEqual([]);
+      expect(result.meta).toEqual({
+        total: 5,
+        page: 3,
+        limit: 20,
+        totalPages: 1,
+      });
+    });
   });
 });
