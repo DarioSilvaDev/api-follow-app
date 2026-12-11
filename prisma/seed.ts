@@ -323,11 +323,27 @@ const permissions = [
     description: 'Create estimates',
   },
   {
+    // Legacy: sin asignación a roles sistémicos desde v1.1 (se conserva la
+    // fila porque roles personalizados podrían seguir usándola).
     module: 'estimate',
     resource: 'estimate',
     action: 'approve',
     code: 'estimate.approve',
-    description: 'Approve estimates',
+    description: 'Approve estimates (legacy)',
+  },
+  {
+    module: 'estimate',
+    resource: 'estimate',
+    action: 'validate',
+    code: 'estimate.validate',
+    description: 'Validate and send estimates',
+  },
+  {
+    module: 'estimate',
+    resource: 'estimate',
+    action: 'authorize',
+    code: 'estimate.authorize',
+    description: 'Authorize the commercial outcome of an estimate',
   },
   {
     module: 'estimate',
@@ -955,7 +971,8 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'workorder.read',
     // estimates
     'estimate.create',
-    'estimate.approve',
+    'estimate.validate',
+    'estimate.authorize',
     'estimate.convert',
     // service records
     'service-record.create',
@@ -979,6 +996,7 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'vehicle-claim.revoke',
   ],
   mechanic: [
+    'workshop.specialties.list',
     'appointment.list',
     'appointment.read',
     'workorder.create',
@@ -987,7 +1005,7 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     'workorder.list',
     'workorder.read',
     'estimate.create',
-    'estimate.approve',
+    'estimate.validate',
     'estimate.convert',
     'service-record.create',
     'care-episode.create',
