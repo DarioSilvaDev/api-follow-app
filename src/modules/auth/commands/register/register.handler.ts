@@ -3,6 +3,7 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { v4 as uuid } from 'uuid';
@@ -10,17 +11,19 @@ import * as bcrypt from 'bcrypt';
 import { USER_REPOSITORY } from '../../../users/tokens';
 import type { UserRepository } from '../../../users/repositories/user.repository';
 import { PrismaService } from '../../../../common/database/prisma.service';
-import type { MailSendResult } from '../../../../common/mail/mail.types';
 import { envs } from '../../../../config/envs';
 import { UserResponseDto } from '../../../users/dto/user-response.dto';
 import { buildE164, isValidPair } from '../../../../common/phone/phone.util';
 import { RegisterResponseDto } from '../../dto/register-response.dto';
+import type { EmailVerificationState } from '../../dto/auth-response.dto';
 import { UserRegisteredEvent } from '../../events/user-registered.event';
 import { EmailVerificationSentEvent } from '../../events/email-verification-sent.event';
 import { RegisterCommand } from './register.command';
 
 @Injectable()
 export class RegisterHandler {
+  private readonly logger = new Logger(RegisterHandler.name);
+
   constructor(
     @Inject(USER_REPOSITORY)
     private readonly userRepository: UserRepository,
@@ -101,12 +104,13 @@ export class RegisterHandler {
     // entender que él mismo acaba de crearla. Ese deadlock ya ocurrió en
     // producción el 2026-09-26.
     //
-    // D-111: en cambio sí se le informa el estado de entrega. Aquí no hay
-    // riesgo de enumeración: el solicitante acaba de crear la cuenta y ya
-    // conoce su existencia. `emitAsync` (y no `emit`) es lo que permite que el
-    // handler conozca el resultado del listener sin romper el patrón de
-    // evento → listener.
-    const delivery = await this.deliverVerificationEmail(
+    // P-3 (auditoría): el envío del email de verificación NO se espera. Antes
+    // se usaba `emitAsync` y el request pagaba los 3 reintentos + timeout de
+    // 15 s de `MailService` (hasta ~50 s con el proveedor caído). Ahora el
+    // evento se despacha y la respuesta sale de inmediato; el resultado real
+    // del handshake lo loguea el listener con correlación por `userId`.
+    // D-109 sigue vigente: el fallo del mail jamás revierte la cuenta.
+    const delivery = this.dispatchVerificationEmail(
       user.id,
       user.email,
       verificationToken,
@@ -119,29 +123,37 @@ export class RegisterHandler {
   }
 
   /**
-   * D-115: el estado expresa el resultado del HANDSHAKE SMTP, nunca
-   * "entregado". Sin DSN o webhook de bounce no se puede afirmar entrega, así
-   * que el contrato no ofrece ese estado para no inducir a leerlo.
+   * Despacha el email de verificación sin esperar al proveedor.
+   *
+   * El contrato HTTP se mantiene (`accepted | failed`), pero desde P-3
+   * `accepted` significa "el evento fue aceptado por el despachador
+   * in-process", NO que el relay haya aceptado el mensaje (D-115). El
+   * handshake real se resuelve en background y se registra en el log del
+   * listener; un consumidor no puede seguir infiriéndolo de esta respuesta.
+   *
+   * Nunca lanza: `emit` corre los listeners de forma síncrona hasta su primer
+   * `await` y el listener de verificación atrapa sus propios errores, así que
+   * tampoco produce unhandled rejection.
    */
-  private async deliverVerificationEmail(
+  private dispatchVerificationEmail(
     userId: string,
     email: string,
     token: string,
-  ): Promise<'accepted' | 'failed'> {
+  ): EmailVerificationState {
     try {
-      const results = (await this.eventEmitter.emitAsync(
+      const dispatched = this.eventEmitter.emit(
         'auth.email.verification.sent',
         new EmailVerificationSentEvent(userId, email, token),
-      )) as MailSendResult[];
-
-      const result = results.find(Boolean);
-
-      if (!result) return 'failed';
-      return result.ok ? 'accepted' : 'failed';
-    } catch {
+      );
+      return dispatched ? 'accepted' : 'failed';
+    } catch (error) {
       // Red de seguridad: si la emisión misma falla, la cuenta YA está
       // creada y D-109 prohíbe revertirla. Se reporta el fallo en el estado,
       // nunca con una excepción.
+      this.logger.error(
+        `Verification email dispatch failed (userId=${userId})`,
+        error instanceof Error ? error.stack : undefined,
+      );
       return 'failed';
     }
   }
