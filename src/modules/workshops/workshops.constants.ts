@@ -16,6 +16,22 @@ export const WORKSHOP_DEFAULT_ROLES = [
   { code: 'employee', name: 'Employee', priority: 30 },
 ];
 
+// D-8 / Fase D: set operativo de recuperación. El rol sistémico `owner` no
+// puede perder ninguno de estos permisos (409), porque sin ellos nadie del
+// taller podría volver a administrarlo desde la app. `member.remove` permite
+// dar de baja a un miembro comprometido (R1 sigue impidiendo quitar al último
+// Owner); `member.invite` permite sumar otra persona si el único Owner pierde
+// su cuenta. `workshop.roles.delete` queda fuera a propósito: es destructivo,
+// no recupera nada.
+export const OWNER_RECOVERY_PERMISSIONS = [
+  'member.role.update',
+  'member.remove',
+  'member.invite',
+  'member.list',
+  'workshop.roles.update',
+  'workshop.roles.list',
+] as const;
+
 // D-024 A1 + Security Review items 1 & 8: matriz de permisos de los roles
 // sistémicos de taller (espejo del seed `systemWorkshopRolePermissions`).
 // No incluye `admin.workshops.*` (permisos a nivel platform, son de sistema).
@@ -51,7 +67,8 @@ export const WORKSHOP_ROLE_PERMISSIONS: Record<string, string[]> = {
     'workorder.read',
     // estimates
     'estimate.create',
-    'estimate.approve',
+    'estimate.validate',
+    'estimate.authorize',
     'estimate.convert',
     // service records
     'service-record.create',
@@ -73,6 +90,9 @@ export const WORKSHOP_ROLE_PERMISSIONS: Record<string, string[]> = {
     'vehicle-claim.revoke',
   ],
   mechanic: [
+    // workshop (lectura de especialidades; alta/baja siguen en
+    // workshop.specialties.manage, exclusivo de owner)
+    'workshop.specialties.list',
     'appointment.list',
     'appointment.read',
     'workorder.create',
@@ -81,7 +101,7 @@ export const WORKSHOP_ROLE_PERMISSIONS: Record<string, string[]> = {
     'workorder.list',
     'workorder.read',
     'estimate.create',
-    'estimate.approve',
+    'estimate.validate',
     'estimate.convert',
     'service-record.create',
     'care-episode.create',

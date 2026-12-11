@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { WorkshopOwnerInvariant } from '../../../../common/authorization/workshop-owner-invariant.service';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { PermissionCache } from '../../../../common/cache/permission-cache';
 import { UserSessionCache } from '../../../../common/cache/user-session-cache';
@@ -19,6 +20,7 @@ export class UpdateUserStatusHandler {
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionCache: PermissionCache,
     private readonly userSessionCache: UserSessionCache,
+    private readonly ownerInvariant: WorkshopOwnerInvariant,
   ) {}
 
   async execute(
@@ -39,9 +41,19 @@ export class UpdateUserStatusHandler {
       throw new ForbiddenException('Cannot change status of a super admin');
     }
 
-    await this.prisma.user.update({
-      where: { id: command.userId },
-      data: { status: command.status },
+    await this.prisma.$transaction(async (tx) => {
+      // R1: bajar de `active` (suspended/pending) puede dejar un taller sin
+      // Owner activo. Verificar con lock en TODOS los talleres afectados.
+      if (command.status !== 'active') {
+        await this.ownerInvariant.assertUserDeactivationAllowed({
+          tx,
+          userId: command.userId,
+        });
+      }
+      await tx.user.update({
+        where: { id: command.userId },
+        data: { status: command.status },
+      });
     });
 
     this.eventEmitter.emit(

@@ -9,6 +9,10 @@ import {
   assertAllPermissionCodesResolved,
   assertTenantAssignablePermissions,
 } from '../../../../common/authorization/tenant-role-permissions';
+import {
+  WORKSHOP_AUDIT_EVENTS,
+  WorkshopAuditService,
+} from '../../audit/workshop-audit.service';
 import { CreateRoleCommand } from './create-role.command';
 
 @Injectable()
@@ -16,6 +20,7 @@ export class CreateRoleHandler {
   constructor(
     private readonly prisma: PrismaService,
     private readonly permissionCache: PermissionCache,
+    private readonly audit: WorkshopAuditService,
   ) {}
 
   async execute(command: CreateRoleCommand) {
@@ -52,21 +57,44 @@ export class CreateRoleHandler {
     assertAllPermissionCodesResolved(permissionCodes, permissions);
     assertTenantAssignablePermissions(permissions);
 
-    const role = await this.prisma.workshopRole.create({
-      data: {
-        workshopId: command.workshopId,
-        code: command.dto.code,
-        name: command.dto.name,
-        description: command.dto.description,
-        priority: command.dto.priority ?? 0,
-        isSystem: false,
-        permissions: {
-          create: permissions.map((p) => ({
-            permissionId: p.id,
-          })),
+    const role = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.workshopRole.create({
+        data: {
+          workshopId: command.workshopId,
+          code: command.dto.code,
+          name: command.dto.name,
+          description: command.dto.description,
+          priority: command.dto.priority ?? 0,
+          isSystem: false,
+          permissions: {
+            create: permissions.map((p) => ({
+              permissionId: p.id,
+            })),
+          },
         },
-      },
-      include: { permissions: { include: { permission: true } } },
+        include: { permissions: { include: { permission: true } } },
+      });
+
+      await this.audit.record({
+        tx,
+        workshopId: command.workshopId,
+        actorUserId: command.actorUserId,
+        event: WORKSHOP_AUDIT_EVENTS.ROLE_CREATED,
+        entityType: 'workshop-role',
+        entityId: created.id,
+        after: {
+          code: created.code,
+          name: created.name,
+          description: created.description,
+          priority: created.priority,
+          isSystem: created.isSystem,
+          permissionCodes: created.permissions
+            .map((rp) => rp.permission.code)
+            .sort(),
+        },
+      });
+
+      return created;
     });
 
     this.permissionCache.clear();

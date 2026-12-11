@@ -82,6 +82,15 @@ describe('Authorization v1.1 permission matrix (PR A)', () => {
     );
   });
 
+  it('mechanic can read workshop specialties without managing them', () => {
+    expect(WORKSHOP_ROLE_PERMISSIONS.mechanic).toContain(
+      'workshop.specialties.list',
+    );
+    expect(WORKSHOP_ROLE_PERMISSIONS.mechanic).not.toContain(
+      'workshop.specialties.manage',
+    );
+  });
+
   it('employee receives administrative intake + listing/detail, not technical permissions', () => {
     expect(WORKSHOP_ROLE_PERMISSIONS.employee).toEqual(
       expect.arrayContaining([
@@ -106,6 +115,8 @@ describe('Authorization v1.1 permission matrix (PR A)', () => {
       'workorder.list',
       'workorder.read',
       'estimate.create',
+      'estimate.validate',
+      'estimate.authorize',
       'estimate.approve',
       'estimate.convert',
       'vehicle-claim.create',
@@ -115,6 +126,36 @@ describe('Authorization v1.1 permission matrix (PR A)', () => {
     ]) {
       expect(WORKSHOP_ROLE_PERMISSIONS.employee).not.toContain(forbidden);
     }
+  });
+
+  it('estimate permissions split (PR E): owner validate+authorize, mechanic validate only, no system role keeps approve', () => {
+    expect(WORKSHOP_ROLE_PERMISSIONS.owner).toEqual(
+      expect.arrayContaining(['estimate.validate', 'estimate.authorize']),
+    );
+    expect(WORKSHOP_ROLE_PERMISSIONS.owner).not.toContain('estimate.approve');
+    expect(WORKSHOP_ROLE_PERMISSIONS.mechanic).toContain('estimate.validate');
+    expect(WORKSHOP_ROLE_PERMISSIONS.mechanic).not.toContain(
+      'estimate.authorize',
+    );
+    expect(WORKSHOP_ROLE_PERMISSIONS.mechanic).not.toContain(
+      'estimate.approve',
+    );
+
+    const migration = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        'prisma',
+        'migrations',
+        '20261208160000_estimate_permissions_split',
+        'migration.sql',
+      ),
+      'utf8',
+    );
+    expect(migration).toContain("'estimate.validate'");
+    expect(migration).toContain("'estimate.authorize'");
+    expect(migration).toContain("'estimate.approve'");
+    expect(migration).toContain('role."is_system" = true');
+    expect(migration).not.toMatch(/DELETE\s+FROM\s+"permissions"/i);
   });
 
   it('migration targets only known isSystem roles + matching code, preserves custom roles, removes obsolete, adds required', () => {

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -15,6 +16,9 @@ import { JwtAuthGuard } from '../../auth/strategies/jwt-auth.guard';
 import { WorkshopGuard } from '../../../common/guards/workshop.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { Permissions } from '../../../common/decorators/permissions.decorator';
+import { ContextGuard } from '../../../common/context/guards/context.guard';
+import { ActiveContext } from '../../../common/context/decorators/current-context.decorator';
+import type { CurrentContext } from '../../../common/context/interfaces/current-context.interface';
 import { UpdateWorkshopDto } from '../dto/update-workshop.dto';
 import { CreateBranchDto } from '../dto/create-branch.dto';
 import { InviteMemberDto } from '../dto/invite-member.dto';
@@ -60,6 +64,7 @@ import { UpdateRoleHandler } from '../commands/update-role/update-role.handler';
 import { DeleteRoleCommand } from '../commands/delete-role/delete-role.command';
 import { DeleteRoleHandler } from '../commands/delete-role/delete-role.handler';
 import { ListRolesHandler } from '../queries/list-roles/list-roles.handler';
+import { ListAssignablePermissionsHandler } from '../queries/list-assignable-permissions/list-assignable-permissions.handler';
 
 @Controller('workshops')
 @UseGuards(JwtAuthGuard)
@@ -83,7 +88,29 @@ export class WorkshopsController {
     private readonly updateRoleHandler: UpdateRoleHandler,
     private readonly deleteRoleHandler: DeleteRoleHandler,
     private readonly listRolesHandler: ListRolesHandler,
+    private readonly listAssignablePermissionsHandler: ListAssignablePermissionsHandler,
   ) {}
+
+  /**
+   * En contexto WORKSHOP el taller efectivo es siempre el del contexto:
+   * un `params.id` distinto no puede cambiar el tenant de la lectura.
+   */
+  private assertWorkshopParamMatchesContext(
+    workshopId: string,
+    ctx: CurrentContext,
+  ): void {
+    if (ctx.type === 'WORKSHOP' && ctx.workshopId !== workshopId) {
+      throw new ForbiddenException(
+        'Workshop does not match the active context',
+      );
+    }
+  }
+
+  /** En WORKSHOP el tenant efectivo es el del contexto (R5). */
+  private effectiveWorkshopId(workshopId: string, ctx: CurrentContext): string {
+    this.assertWorkshopParamMatchesContext(workshopId, ctx);
+    return ctx.type === 'WORKSHOP' ? ctx.workshopId : workshopId;
+  }
 
   @Get()
   async findAll(
@@ -147,38 +174,67 @@ export class WorkshopsController {
   }
 
   @Get(':id/members')
-  @UseGuards(WorkshopGuard)
-  async getMembers(@Param('id') workshopId: string) {
+  @UseGuards(ContextGuard, WorkshopGuard, PermissionsGuard)
+  @Permissions('member.list')
+  async getMembers(
+    @Param('id') workshopId: string,
+    @ActiveContext() ctx: CurrentContext,
+  ) {
+    this.assertWorkshopParamMatchesContext(workshopId, ctx);
     const members = await this.getMembersHandler.execute(workshopId);
     return members.map(MemberResponseDto.from);
   }
 
   @Get(':id/invitations')
-  @UseGuards(WorkshopGuard, PermissionsGuard)
-  @Permissions('member.invite')
-  async getInvitations(@Param('id') workshopId: string) {
+  @UseGuards(ContextGuard, WorkshopGuard, PermissionsGuard)
+  @Permissions('member.invitation.list')
+  async getInvitations(
+    @Param('id') workshopId: string,
+    @ActiveContext() ctx: CurrentContext,
+  ) {
+    this.assertWorkshopParamMatchesContext(workshopId, ctx);
     const invitations = await this.getInvitationsHandler.execute(workshopId);
-    return invitations.map(InvitationResponseDto.from);
+    // Fase C: el token de invitación se entrega una sola vez al crear;
+    // el listado nunca lo expone (ni PII de quien invitó).
+    return invitations.map((invitation) =>
+      InvitationResponseDto.fromList(invitation),
+    );
   }
 
   @Patch(':id/members/:memberId/role')
-  @UseGuards(WorkshopGuard, PermissionsGuard)
+  @UseGuards(ContextGuard, WorkshopGuard, PermissionsGuard)
   @Permissions('member.role.update')
   async updateMemberRole(
+    @Param('id') workshopId: string,
     @Param('memberId') memberId: string,
     @Body() dto: UpdateMemberRoleDto,
     @CurrentUser() user: AuthenticatedUser,
+    @ActiveContext() ctx: CurrentContext,
   ) {
     return this.updateMemberRoleHandler.execute(
-      new UpdateMemberRoleCommand(memberId, dto.roleId, user.id),
+      new UpdateMemberRoleCommand(
+        memberId,
+        dto.roleId,
+        user.id,
+        this.effectiveWorkshopId(workshopId, ctx),
+      ),
     );
   }
 
   @Delete(':id/members/:memberId')
-  @UseGuards(WorkshopGuard, PermissionsGuard)
+  @UseGuards(ContextGuard, WorkshopGuard, PermissionsGuard)
   @Permissions('member.remove')
-  async removeMember(@Param('memberId') memberId: string) {
-    await this.removeMemberHandler.execute(new RemoveMemberCommand(memberId));
+  async removeMember(
+    @Param('id') workshopId: string,
+    @Param('memberId') memberId: string,
+    @ActiveContext() ctx: CurrentContext,
+  ) {
+    await this.removeMemberHandler.execute(
+      new RemoveMemberCommand(
+        memberId,
+        this.effectiveWorkshopId(workshopId, ctx),
+      ),
+    );
   }
 
   @Post(':id/branches/:branchId/hours')
@@ -194,8 +250,13 @@ export class WorkshopsController {
   }
 
   @Get(':id/specialties')
-  @UseGuards(WorkshopGuard)
-  async listSpecialties(@Param('id') workshopId: string) {
+  @UseGuards(ContextGuard, WorkshopGuard, PermissionsGuard)
+  @Permissions('workshop.specialties.list')
+  async listSpecialties(
+    @Param('id') workshopId: string,
+    @ActiveContext() ctx: CurrentContext,
+  ) {
+    this.assertWorkshopParamMatchesContext(workshopId, ctx);
     const items = await this.listWorkshopSpecialtiesHandler.execute(workshopId);
     return items.map((item) => ({
       id: item.specialty.id,
@@ -231,9 +292,29 @@ export class WorkshopsController {
   }
 
   @Get(':id/roles')
-  @UseGuards(WorkshopGuard)
-  async listRoles(@Param('id') workshopId: string) {
+  @UseGuards(ContextGuard, WorkshopGuard, PermissionsGuard)
+  @Permissions('workshop.roles.list')
+  async listRoles(
+    @Param('id') workshopId: string,
+    @ActiveContext() ctx: CurrentContext,
+  ) {
+    this.assertWorkshopParamMatchesContext(workshopId, ctx);
     return this.listRolesHandler.execute(workshopId);
+  }
+
+  /**
+   * Catálogo acotado de permisos asignables a roles del taller: excluye los
+   * módulos de plataforma (`admin`) que no pueden asignarse a un rol de tenant.
+   */
+  @Get(':id/permissions')
+  @UseGuards(ContextGuard, WorkshopGuard, PermissionsGuard)
+  @Permissions('workshop.roles.list')
+  async listAssignablePermissions(
+    @Param('id') workshopId: string,
+    @ActiveContext() ctx: CurrentContext,
+  ) {
+    this.assertWorkshopParamMatchesContext(workshopId, ctx);
+    return this.listAssignablePermissionsHandler.execute();
   }
 
   @Post(':id/roles')
@@ -242,9 +323,10 @@ export class WorkshopsController {
   async createRole(
     @Param('id') workshopId: string,
     @Body() dto: CreateRoleDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.createRoleHandler.execute(
-      new CreateRoleCommand(workshopId, dto),
+      new CreateRoleCommand(workshopId, dto, user.id),
     );
   }
 
@@ -255,9 +337,10 @@ export class WorkshopsController {
     @Param('id') workshopId: string,
     @Param('roleId') roleId: string,
     @Body() dto: UpdateRoleDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.updateRoleHandler.execute(
-      new UpdateRoleCommand(workshopId, roleId, dto),
+      new UpdateRoleCommand(workshopId, roleId, dto, user.id),
     );
   }
 
@@ -267,9 +350,10 @@ export class WorkshopsController {
   async deleteRole(
     @Param('id') workshopId: string,
     @Param('roleId') roleId: string,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
     await this.deleteRoleHandler.execute(
-      new DeleteRoleCommand(workshopId, roleId),
+      new DeleteRoleCommand(workshopId, roleId, user.id),
     );
   }
 

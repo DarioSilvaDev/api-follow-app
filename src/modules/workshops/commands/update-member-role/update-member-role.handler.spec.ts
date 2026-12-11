@@ -1,4 +1,8 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { UpdateMemberRoleHandler } from './update-member-role.handler';
 import { UpdateMemberRoleCommand } from './update-member-role.command';
 
@@ -6,23 +10,30 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
   let handler: UpdateMemberRoleHandler;
   let prisma: any;
   let permissionCache: any;
+  let ownerInvariant: {
+    lockWorkshop: jest.Mock;
+    assertNotRemovingLastActiveOwner: jest.Mock;
+  };
 
   const ownerRole = {
     id: 'r-owner',
     workshopId: 'w1',
     code: 'owner',
+    isSystem: true,
     priority: 100,
   };
   const mechanicRole = {
     id: 'r-mech',
     workshopId: 'w1',
     code: 'mechanic',
+    isSystem: true,
     priority: 50,
   };
   const employeeRole = {
     id: 'r-emp',
     workshopId: 'w1',
     code: 'employee',
+    isSystem: true,
     priority: 30,
   };
 
@@ -30,9 +41,19 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
     prisma = {
       workshopMember: { findUnique: jest.fn(), update: jest.fn() },
       workshopRole: { findUnique: jest.fn() },
+      // tx == prisma en el unit test: las mismas mocks sirven dentro de la tx.
+      $transaction: jest.fn((cb: (tx: any) => unknown) => cb(prisma)),
     };
     permissionCache = { invalidateUser: jest.fn() };
-    handler = new UpdateMemberRoleHandler(prisma, permissionCache);
+    ownerInvariant = {
+      lockWorkshop: jest.fn().mockResolvedValue(undefined),
+      assertNotRemovingLastActiveOwner: jest.fn().mockResolvedValue(undefined),
+    };
+    handler = new UpdateMemberRoleHandler(
+      prisma,
+      permissionCache,
+      ownerInvariant as any,
+    );
   });
 
   /**
@@ -64,7 +85,14 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
   }
 
   function member(userId: string, workshopId = 'w1') {
-    return { id: 'member-x', userId, workshopId, status: 'active' };
+    return {
+      id: 'member-x',
+      userId,
+      workshopId,
+      status: 'active',
+      role: employeeRole,
+      user: { status: 'active', deletedAt: null },
+    };
   }
 
   describe('hierarchy enforcement', () => {
@@ -76,7 +104,7 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
       });
       await expect(
         handler.execute(
-          new UpdateMemberRoleCommand('member-x', ownerRole.id, 'user-owner'),
+          new UpdateMemberRoleCommand('member-x', ownerRole.id, 'user-owner', 'w1'),
         ),
       ).resolves.toBeDefined();
     });
@@ -89,7 +117,7 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
       });
       await expect(
         handler.execute(
-          new UpdateMemberRoleCommand('member-x', ownerRole.id, 'user-mech'),
+          new UpdateMemberRoleCommand('member-x', ownerRole.id, 'user-mech', 'w1'),
         ),
       ).rejects.toThrow(ForbiddenException);
     });
@@ -102,7 +130,7 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
       });
       await expect(
         handler.execute(
-          new UpdateMemberRoleCommand('member-x', employeeRole.id, 'user-mech'),
+          new UpdateMemberRoleCommand('member-x', employeeRole.id, 'user-mech', 'w1'),
         ),
       ).resolves.toBeDefined();
     });
@@ -115,7 +143,7 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
       });
       await expect(
         handler.execute(
-          new UpdateMemberRoleCommand('member-x', ownerRole.id, 'user-mech'),
+          new UpdateMemberRoleCommand('member-x', ownerRole.id, 'user-mech', 'w1'),
         ),
       ).rejects.toThrow(ForbiddenException);
     });
@@ -128,7 +156,7 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
       });
       await expect(
         handler.execute(
-          new UpdateMemberRoleCommand('member-x', mechanicRole.id, 'user-mech'),
+          new UpdateMemberRoleCommand('member-x', mechanicRole.id, 'user-mech', 'w1'),
         ),
       ).rejects.toThrow(ForbiddenException);
     });
@@ -141,7 +169,7 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
       });
       await expect(
         handler.execute(
-          new UpdateMemberRoleCommand('member-x', employeeRole.id, 'user-mech'),
+          new UpdateMemberRoleCommand('member-x', employeeRole.id, 'user-mech', 'w1'),
         ),
       ).resolves.toBeDefined();
     });
@@ -153,7 +181,7 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
         targetRole: employeeRole,
       });
       await handler.execute(
-        new UpdateMemberRoleCommand('member-x', employeeRole.id, 'user-mech'),
+        new UpdateMemberRoleCommand('member-x', employeeRole.id, 'user-mech', 'w1'),
       );
       expect(permissionCache.invalidateUser).toHaveBeenCalledWith('user-a');
     });
@@ -164,7 +192,7 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
       mockQueries({ targetMember: null, actorMember: null, targetRole: null });
       await expect(
         handler.execute(
-          new UpdateMemberRoleCommand('nope', mechanicRole.id, 'user-a'),
+          new UpdateMemberRoleCommand('nope', mechanicRole.id, 'user-a', 'w1'),
         ),
       ).rejects.toThrow(NotFoundException);
     });
@@ -177,7 +205,7 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
       });
       await expect(
         handler.execute(
-          new UpdateMemberRoleCommand('member-x', 'nope', 'user-owner'),
+          new UpdateMemberRoleCommand('member-x', 'nope', 'user-owner', 'w1'),
         ),
       ).rejects.toThrow(NotFoundException);
     });
@@ -190,7 +218,7 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
       });
       await expect(
         handler.execute(
-          new UpdateMemberRoleCommand('member-x', ownerRole.id, 'user-owner'),
+          new UpdateMemberRoleCommand('member-x', ownerRole.id, 'user-owner', 'w1'),
         ),
       ).rejects.toThrow(NotFoundException);
     });
@@ -207,9 +235,82 @@ describe('UpdateMemberRoleHandler — workshop role hierarchy (item 8)', () => {
       });
       await expect(
         handler.execute(
-          new UpdateMemberRoleCommand('member-x', employeeRole.id, 'user-x'),
+          new UpdateMemberRoleCommand('member-x', employeeRole.id, 'user-x', 'w1'),
         ),
       ).rejects.toThrow(ForbiddenException);
+    });
+  });
+
+  describe('last active owner invariant + tenant binding (Fase C)', () => {
+    it('democión de un Owner activo invoca el invariante dentro de la transacción', async () => {
+      mockQueries({
+        targetMember: { ...member('user-a'), role: ownerRole },
+        actorMember: { ...member('user-owner'), role: ownerRole },
+        targetRole: employeeRole,
+      });
+
+      await handler.execute(
+        new UpdateMemberRoleCommand(
+          'member-x',
+          employeeRole.id,
+          'user-owner',
+          'w1',
+        ),
+      );
+
+      expect(
+        ownerInvariant.assertNotRemovingLastActiveOwner,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workshopId: 'w1',
+          memberId: 'member-x',
+          action: 'member.role.update',
+        }),
+      );
+    });
+
+    it('último Owner → 409 y NO se actualiza el rol', async () => {
+      ownerInvariant.assertNotRemovingLastActiveOwner.mockRejectedValue(
+        new ConflictException('last owner'),
+      );
+      mockQueries({
+        targetMember: { ...member('user-a'), role: ownerRole },
+        actorMember: { ...member('user-owner'), role: ownerRole },
+        targetRole: employeeRole,
+      });
+
+      await expect(
+        handler.execute(
+          new UpdateMemberRoleCommand(
+            'member-x',
+            employeeRole.id,
+            'user-owner',
+            'w1',
+          ),
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.workshopMember.update).not.toHaveBeenCalled();
+      expect(permissionCache.invalidateUser).not.toHaveBeenCalled();
+    });
+
+    it('memberId de otro taller → 404 sin tocar el rol', async () => {
+      mockQueries({
+        targetMember: member('user-a', 'w-other'),
+        actorMember: { ...member('user-owner'), role: ownerRole },
+        targetRole: employeeRole,
+      });
+
+      await expect(
+        handler.execute(
+          new UpdateMemberRoleCommand(
+            'member-x',
+            employeeRole.id,
+            'user-owner',
+            'w1',
+          ),
+        ),
+      ).rejects.toThrow(NotFoundException);
+      expect(prisma.workshopMember.update).not.toHaveBeenCalled();
     });
   });
 });

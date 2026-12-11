@@ -436,9 +436,10 @@ export class AdministrationController {
   async createWorkshopRole(
     @Param('id') workshopId: string,
     @Body() dto: CreateWorkshopRoleDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     return this.createWorkshopRoleHandler.execute(
-      new CreateWorkshopRoleCommand(workshopId, dto),
+      new CreateWorkshopRoleCommand(workshopId, dto, currentUser.id),
     );
   }
 
@@ -449,9 +450,10 @@ export class AdministrationController {
     @Param('id') workshopId: string,
     @Param('roleId') roleId: string,
     @Body() dto: UpdateWorkshopRoleDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     return this.updateWorkshopRoleHandler.execute(
-      new UpdateWorkshopRoleCommand(workshopId, roleId, dto),
+      new UpdateWorkshopRoleCommand(workshopId, roleId, dto, currentUser.id),
     );
   }
 
@@ -461,9 +463,10 @@ export class AdministrationController {
   async deleteWorkshopRole(
     @Param('id') workshopId: string,
     @Param('roleId') roleId: string,
+    @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     await this.deleteWorkshopRoleHandler.execute(
-      new DeleteWorkshopRoleCommand(workshopId, roleId),
+      new DeleteWorkshopRoleCommand(workshopId, roleId, currentUser.id),
     );
   }
 
@@ -484,19 +487,25 @@ export class AdministrationController {
   @UseGuards(PermissionsGuard)
   @Permissions('admin.workshops.members')
   async updateMemberRole(
+    @Param('id') workshopId: string,
     @Param('memberId') memberId: string,
     @Body('roleId') roleId: string,
   ) {
     return this.updateMemberRoleHandler.execute(
-      new UpdateMemberRoleCommand(memberId, roleId),
+      new UpdateMemberRoleCommand(memberId, roleId, workshopId),
     );
   }
 
   @Delete('workshops/:id/members/:memberId')
   @UseGuards(PermissionsGuard)
   @Permissions('admin.workshops.members')
-  async removeMember(@Param('memberId') memberId: string) {
-    await this.removeMemberHandler.execute(new RemoveMemberCommand(memberId));
+  async removeMember(
+    @Param('id') workshopId: string,
+    @Param('memberId') memberId: string,
+  ) {
+    await this.removeMemberHandler.execute(
+      new RemoveMemberCommand(memberId, workshopId),
+    );
   }
 
   @Post('workshops/:id/branches')
@@ -583,9 +592,18 @@ export class AdministrationController {
   @Get('vehicles')
   @UseGuards(PermissionsGuard)
   @Permissions('admin.vehicles.list')
-  async listVehicles() {
-    const vehicles = await this.listVehiclesHandler.execute();
-    return vehicles.map((v) => VehicleAdminResponseDto.from(v));
+  async listVehicles(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const result = await this.listVehiclesHandler.execute({
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+    return {
+      data: result.data.map((v) => VehicleAdminResponseDto.from(v)),
+      meta: result.meta,
+    };
   }
 
   @Get('vehicles/:id')
