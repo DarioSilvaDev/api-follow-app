@@ -12,10 +12,13 @@ import {
 } from '@nestjs/common';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { Permissions } from '../../../common/decorators/permissions.decorator';
+import { ConditionalPermissions } from '../../../common/decorators/conditional-permissions.decorator';
 import type { AuthenticatedUser } from '../../../common/types/auth.types';
 import { JwtAuthGuard } from '../../auth/strategies/jwt-auth.guard';
+import { ConditionalPermissionsGuard } from '../../../common/guards/conditional-permissions.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { WorkshopOnlyGuard } from '../../../common/guards/workshop-only.guard';
+import { EstimateStatusPermissionsGuard } from '../guards/estimate-status-permissions.guard';
 import { ContextGuard } from '../../../common/context/guards/context.guard';
 import { ActiveContext } from '../../../common/context/decorators/current-context.decorator';
 import type { CurrentContext } from '../../../common/context/interfaces/current-context.interface';
@@ -35,7 +38,9 @@ import {
   EstimateResponseDto,
 } from '../dto/index';
 import { UpdateEstimateStatusDto } from '../dto/update-estimate-status.dto';
+import { RecordClientDecisionDto } from '../dto/record-client-decision.dto';
 import { UpdateWorkOrderStatusDto } from '../dto/update-work-order-status.dto';
+import { EstimateGateService } from '../services/estimate-gate.service';
 import { CreateAppointmentCommand } from '../commands/create-appointment/create-appointment.command';
 import { CreateAppointmentHandler } from '../commands/create-appointment/create-appointment.handler';
 import { UpdateAppointmentCommand } from '../commands/update-appointment/update-appointment.command';
@@ -83,6 +88,7 @@ export class MaintenanceController {
     private readonly getVehicleServiceHistoryHandler: GetVehicleServiceHistoryHandler,
     private readonly updateEstimateStatusHandler: UpdateEstimateStatusHandler,
     private readonly convertEstimateHandler: ConvertEstimateHandler,
+    private readonly estimateGateService: EstimateGateService,
   ) {}
 
   // ──────────────────────────────────────────────────────────
@@ -196,6 +202,8 @@ export class MaintenanceController {
   // ──────────────────────────────────────────────────────────
 
   @Get('appointments')
+  @UseGuards(ConditionalPermissionsGuard)
+  @ConditionalPermissions('WORKSHOP', 'appointment.list')
   async listAppointments(
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
@@ -241,6 +249,8 @@ export class MaintenanceController {
   }
 
   @Get('work-orders')
+  @UseGuards(ConditionalPermissionsGuard)
+  @ConditionalPermissions('WORKSHOP', 'workorder.list')
   async listWorkOrders(
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
@@ -288,6 +298,8 @@ export class MaintenanceController {
   // ──────────────────────────────────────────────────────────
 
   @Get('appointments/:id')
+  @UseGuards(ConditionalPermissionsGuard)
+  @ConditionalPermissions('WORKSHOP', 'appointment.read')
   async getAppointment(
     @Param('id') id: string,
     @ActiveContext() ctx: CurrentContext,
@@ -346,6 +358,8 @@ export class MaintenanceController {
   }
 
   @Get('work-orders/:id')
+  @UseGuards(ConditionalPermissionsGuard)
+  @ConditionalPermissions('WORKSHOP', 'workorder.read')
   async getWorkOrder(
     @Param('id') id: string,
     @ActiveContext() ctx: CurrentContext,
@@ -404,6 +418,8 @@ export class MaintenanceController {
   }
 
   @Get('vehicles/:vehicleId/history')
+  @UseGuards(ConditionalPermissionsGuard)
+  @ConditionalPermissions('WORKSHOP', 'history.view')
   async getVehicleServiceHistory(
     @Param('vehicleId') vehicleId: string,
     @ActiveContext() ctx: CurrentContext,
@@ -416,9 +432,10 @@ export class MaintenanceController {
     );
   }
 
+  // D-9 v1.1: el permiso depende de la transición (estado actual → destino),
+  // por eso no se usa @Permissions estático sino un guard que lee el estimate.
   @Patch('estimates/:id/status')
-  @UseGuards(WorkshopOnlyGuard, PermissionsGuard)
-  @Permissions('estimate.approve')
+  @UseGuards(WorkshopOnlyGuard, EstimateStatusPermissionsGuard)
   async updateEstimateStatus(
     @Param('id') id: string,
     @Body() dto: UpdateEstimateStatusDto,
@@ -441,6 +458,73 @@ export class MaintenanceController {
     );
   }
 
+  // ──────────────────────────────────────────────────────────
+  // Gates D-9: validación técnica, autorización comercial y decisión
+  // del cliente. Cada decisión queda en EstimateDecision.
+  // ──────────────────────────────────────────────────────────
+
+  @Post('estimates/:id/validate')
+  @UseGuards(WorkshopOnlyGuard, PermissionsGuard)
+  @Permissions('estimate.validate')
+  async validateEstimate(
+    @Param('id') id: string,
+    @ActiveContext() ctx: CurrentContext,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    if (ctx.type !== 'WORKSHOP') {
+      throw new ForbiddenException('This operation requires a WORKSHOP context');
+    }
+    return this.estimateGateService.validate({
+      estimateId: id,
+      workshopId: ctx.workshopId,
+      actorUserId: user.id,
+      actorMemberId: ctx.memberId,
+    });
+  }
+
+  @Post('estimates/:id/authorize')
+  @UseGuards(WorkshopOnlyGuard, PermissionsGuard)
+  @Permissions('estimate.authorize')
+  async authorizeEstimate(
+    @Param('id') id: string,
+    @ActiveContext() ctx: CurrentContext,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    if (ctx.type !== 'WORKSHOP') {
+      throw new ForbiddenException('This operation requires a WORKSHOP context');
+    }
+    return this.estimateGateService.authorize({
+      estimateId: id,
+      workshopId: ctx.workshopId,
+      actorUserId: user.id,
+      actorMemberId: ctx.memberId,
+    });
+  }
+
+  @Post('estimates/:id/client-decision')
+  @UseGuards(WorkshopOnlyGuard, PermissionsGuard)
+  @Permissions('estimate.validate')
+  async recordClientDecision(
+    @Param('id') id: string,
+    @Body() dto: RecordClientDecisionDto,
+    @ActiveContext() ctx: CurrentContext,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    if (ctx.type !== 'WORKSHOP') {
+      throw new ForbiddenException('This operation requires a WORKSHOP context');
+    }
+    return this.estimateGateService.recordClientDecision({
+      estimateId: id,
+      workshopId: ctx.workshopId,
+      actorUserId: user.id,
+      actorMemberId: ctx.memberId,
+      decision: dto.decision,
+      source: dto.source,
+      reason: dto.reason,
+      notes: dto.notes,
+    });
+  }
+
   @Post('estimates/:id/convert')
   @UseGuards(WorkshopOnlyGuard, PermissionsGuard)
   @Permissions('estimate.convert')
@@ -449,22 +533,26 @@ export class MaintenanceController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    // Fail-closed: WorkshopOnlyGuard ya garantiza WORKSHOP, pero el tipo se
+    // verifica explícitamente antes de usar el tenant.
+    if (ctx.type !== 'WORKSHOP') {
+      throw new ForbiddenException('This operation requires a WORKSHOP context');
+    }
+
     const existing = await this.prisma.estimate.findUnique({
       where: { id },
       select: { workshopId: true, vehicleId: true },
     });
-    if (
-      existing &&
-      ctx.type === 'WORKSHOP' &&
-      existing.workshopId !== ctx.workshopId
-    ) {
+    if (!existing) {
+      throw new NotFoundException('Estimate', id);
+    }
+    if (existing.workshopId !== ctx.workshopId) {
       throw new ForbiddenException('Estimate does not belong to this workshop');
     }
-    if (existing) {
-      await this.assertVehicleAccess(existing.vehicleId, user, ctx);
-    }
+    await this.assertVehicleAccess(existing.vehicleId, user, ctx);
+
     return this.convertEstimateHandler.execute(
-      new ConvertEstimateCommand(id, user.id),
+      new ConvertEstimateCommand(id, user.id, ctx.workshopId),
     );
   }
 }

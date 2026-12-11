@@ -2,8 +2,11 @@ import { ForbiddenException, ExecutionContext } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { MaintenanceController } from './maintenance.controller';
 import { PERMISSIONS_KEY } from '../../../common/decorators/permissions.decorator';
+import { CONDITIONAL_PERMISSIONS_KEY } from '../../../common/decorators/conditional-permissions.decorator';
+import { ConditionalPermissionsGuard } from '../../../common/guards/conditional-permissions.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { WorkshopOnlyGuard } from '../../../common/guards/workshop-only.guard';
+import { EstimateStatusPermissionsGuard } from '../guards/estimate-status-permissions.guard';
 
 /**
  * Maintenance write endpoints — D-024 Amendment 2 (Opción A).
@@ -44,6 +47,18 @@ describe('MaintenanceController — D-024 A2 (Opción A): maintenance writes are
       : undefined;
   }
 
+  function conditionalPermissionsFor(method: string):
+    | { contextType: string; permissions: string[] }
+    | undefined {
+    const target = controller.prototype[method];
+    return (target as Function | undefined) !== undefined
+      ? (Reflect.getMetadata(
+          CONDITIONAL_PERMISSIONS_KEY,
+          target as object,
+        ) as { contextType: string; permissions: string[] } | undefined)
+      : undefined;
+  }
+
   // ──────────────────────────────────────────────────────────
   // Write endpoints (must be WORKSHOP-only)
   // ──────────────────────────────────────────────────────────
@@ -57,7 +72,6 @@ describe('MaintenanceController — D-024 A2 (Opción A): maintenance writes are
     ['cancelAppointment', 'appointment.cancel'],
     ['updateWorkOrderStatus', 'workorder.close'],
     ['addWorkOrderItem', 'workorder.item.add'],
-    ['updateEstimateStatus', 'estimate.approve'],
     ['convertEstimate', 'estimate.convert'],
   ];
 
@@ -115,6 +129,45 @@ describe('MaintenanceController — D-024 A2 (Opción A): maintenance writes are
       expect(guards).not.toContain(PermissionsGuard);
     },
   );
+
+  // Fase B3: permisos de lectura SOLO en WORKSHOP; PERSONAL/DEALERSHIP siguen
+  // autorizando en el handler con ownership/access/titularidad.
+  const conditionalReads: Array<[string, string]> = [
+    ['listAppointments', 'appointment.list'],
+    ['listWorkOrders', 'workorder.list'],
+    ['getAppointment', 'appointment.read'],
+    ['getWorkOrder', 'workorder.read'],
+    ['getVehicleServiceHistory', 'history.view'],
+  ];
+
+  it.each(conditionalReads)(
+    '%s carries ConditionalPermissionsGuard only for WORKSHOP (%s)',
+    (method, permission) => {
+      expect(guardsFor(method) ?? []).toContain(ConditionalPermissionsGuard);
+      expect(conditionalPermissionsFor(method)).toEqual({
+        contextType: 'WORKSHOP',
+        permissions: [permission],
+      });
+    },
+  );
+
+  // ──────────────────────────────────────────────────────────
+  // Estimate status (PR E / D-9)
+  // ──────────────────────────────────────────────────────────
+
+  it('updateEstimateStatus carries WorkshopOnlyGuard BEFORE EstimateStatusPermissionsGuard', () => {
+    const guards = guardsFor('updateEstimateStatus') ?? [];
+    expect(guards).toContain(WorkshopOnlyGuard);
+    expect(guards).toContain(EstimateStatusPermissionsGuard);
+    expect(guards.indexOf(WorkshopOnlyGuard)).toBeLessThan(
+      guards.indexOf(EstimateStatusPermissionsGuard),
+    );
+    expect(guards).not.toContain(PermissionsGuard);
+  });
+
+  it('updateEstimateStatus has NO static @Permissions (permission depends on the transition)', () => {
+    expect(permissionsFor('updateEstimateStatus')).toBeUndefined();
+  });
 });
 
 // ──────────────────────────────────────────────────────────

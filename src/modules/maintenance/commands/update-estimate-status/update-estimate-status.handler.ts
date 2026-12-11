@@ -5,20 +5,8 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { EstimateStatus } from '@prisma/client';
+import { VALID_ESTIMATE_TRANSITIONS } from '../../estimate-status.transitions';
 import { UpdateEstimateStatusCommand } from './update-estimate-status.command';
-
-const VALID_TRANSITIONS: Record<EstimateStatus, EstimateStatus[]> = {
-  [EstimateStatus.draft]: [EstimateStatus.sent],
-  [EstimateStatus.sent]: [
-    EstimateStatus.accepted,
-    EstimateStatus.rejected,
-    EstimateStatus.expired,
-  ],
-  [EstimateStatus.accepted]: [EstimateStatus.converted],
-  [EstimateStatus.rejected]: [],
-  [EstimateStatus.expired]: [],
-  [EstimateStatus.converted]: [],
-};
 
 @Injectable()
 export class UpdateEstimateStatusHandler {
@@ -32,7 +20,7 @@ export class UpdateEstimateStatusHandler {
       throw new NotFoundException('Estimate not found');
     }
 
-    const allowed = VALID_TRANSITIONS[estimate.status];
+    const allowed = VALID_ESTIMATE_TRANSITIONS[estimate.status];
     if (!allowed || !allowed.includes(command.status)) {
       throw new BadRequestException(
         `Cannot transition from '${estimate.status}' to '${command.status}'`,
