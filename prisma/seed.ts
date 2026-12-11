@@ -704,6 +704,20 @@ const permissions = [
   },
   {
     module: 'admin',
+    resource: 'emails',
+    action: 'list',
+    code: 'admin.emails.list',
+    description: 'List email delivery records',
+  },
+  {
+    module: 'admin',
+    resource: 'emails',
+    action: 'read',
+    code: 'admin.emails.read',
+    description: 'View email delivery details',
+  },
+  {
+    module: 'admin',
     resource: 'vehicle-claims',
     action: 'manage',
     code: 'admin.vehicle-claims.manage',
@@ -920,8 +934,15 @@ const systemRolePermissions: Record<SystemRoleType, string[]> = {
     'admin.vehicle-catalog.models.read',
     'admin.vehicle-catalog.versions.list',
     'admin.vehicle-catalog.versions.read',
+    'admin.emails.list',
+    'admin.emails.read',
   ],
-  [SystemRoleType.support]: ['admin.users.list'],
+  // A-2/TL-10: los registros de entrega son de lectura para soporte también.
+  [SystemRoleType.support]: [
+    'admin.users.list',
+    'admin.emails.list',
+    'admin.emails.read',
+  ],
   [SystemRoleType.user]: [],
 };
 
