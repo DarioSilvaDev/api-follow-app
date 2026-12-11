@@ -42,6 +42,12 @@ interface Ienvs {
   SMTP_RETRY_BASE_DELAY_MS: number;
   RESEND_API_KEY?: string;
   /**
+   * Secreto de firma del webhook de Resend (Svix). Opcional: si falta, el
+   * endpoint responde 503 y Resend reintenta hasta que se configure. No se
+   * hace `required` para no romper entornos existentes (TL-2).
+   */
+  RESEND_WEBHOOK_SECRET?: string;
+  /**
    * Tope de espera de la llamada HTTP al proveedor de email. El SDK no impone
    * ninguno y su `catch` descarta el error original, así que sin este tope un
    * request colgado retiene el listener indefinidamente sin dejar rastro
@@ -143,6 +149,9 @@ const schema = Joi.object({
     then: Joi.string().required(),
     otherwise: Joi.string().optional(),
   }),
+  // TL-2: opcional a propósito. El webhook chequea en runtime y responde 503
+  // si falta; el checklist de deploy lo exige para producción.
+  RESEND_WEBHOOK_SECRET: Joi.string().allow('').optional(),
   MAIL_SEND_TIMEOUT_MS: Joi.number().default(15000),
   SMTP_FROM: Joi.string().required(),
   SMTP_RETRY_ATTEMPTS: Joi.number().integer().min(1).max(5).default(3),

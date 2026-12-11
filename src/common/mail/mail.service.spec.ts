@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { MailService } from './mail.service';
+import type { EmailMessageRecord } from './email-message.repository';
 import { envs } from '../../config/envs';
 
 // Mock del SDK de Resend: los tests nunca hacen una llamada HTTP real.
@@ -55,11 +56,14 @@ const apiError = (
 
 describe('MailService', () => {
   let service: MailService;
+  let persistMock: jest.Mock<Promise<void>, [EmailMessageRecord]>;
 
   beforeEach(() => {
     jest.clearAllMocks();
     sendMock.mockResolvedValue(accepted());
-    service = new MailService();
+    persistMock = jest.fn<Promise<void>, [EmailMessageRecord]>();
+    persistMock.mockResolvedValue(undefined);
+    service = new MailService({ persist: persistMock });
   });
 
   describe('D-109: la frontera de error nunca lanza', () => {
@@ -926,6 +930,222 @@ describe('MailService', () => {
 
       const html = sendMock.mock.calls[0][0].html;
       expect(html).toContain('<p>Hola,</p>');
+    });
+  });
+
+  describe('TL-9: persistencia del envío en EmailMessage', () => {
+    it('persiste el envío aceptado con providerMessageId y estado accepted', async () => {
+      sendMock.mockResolvedValue(accepted('id-1'));
+
+      const result = await service.sendVerificationEmail(
+        'user@example.com',
+        'tok',
+        { userId: 'user-1' },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(persistMock).toHaveBeenCalledTimes(1);
+      expect(persistMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'resend',
+          providerMessageId: 'id-1',
+          template: 'email_verification',
+          recipientMasked: 'us***@example.com',
+          status: 'accepted',
+          attempts: 1,
+          errorCode: null,
+          permanent: false,
+          userId: 'user-1',
+          workshopId: null,
+          dealershipId: null,
+          invitationId: null,
+          vehicleId: null,
+          claimInviteId: null,
+          careEpisodeId: null,
+        }),
+      );
+    });
+
+    it('éxito sin id del proveedor: accepted con providerMessageId null', async () => {
+      // nodemailer o una respuesta sin `data.id` no inventan un id.
+      sendMock.mockResolvedValue({
+        data: {},
+        error: null,
+      } as unknown as ResendResult);
+
+      const result = await service.sendWelcomeEmail('user@example.com', 'Juan');
+
+      expect(result.ok).toBe(true);
+      expect(persistMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'accepted',
+          providerMessageId: null,
+        }),
+      );
+    });
+
+    it('fallo permanente sin id: send_failed con errorCode y permanent', async () => {
+      sendMock.mockResolvedValue(apiError('invalid_api_key', 401));
+
+      const result = await service.sendWelcomeEmail('user@example.com', 'Juan');
+
+      expect(result.ok).toBe(false);
+      expect(persistMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          providerMessageId: null,
+          status: 'send_failed',
+          errorCode: 'invalid_api_key',
+          permanent: true,
+          attempts: 1,
+        }),
+      );
+    });
+
+    it('fallo transitorio agotado: send_failed con el código y permanent false', async () => {
+      sendMock.mockResolvedValue(apiError('rate_limit_exceeded', 429));
+
+      const result = await service.sendWelcomeEmail('user@example.com', 'Juan');
+
+      expect(result.ok).toBe(false);
+      expect(persistMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'send_failed',
+          errorCode: 'rate_limit_exceeded',
+          permanent: false,
+          attempts: 3,
+        }),
+      );
+    });
+
+    it('un error de DB no cambia el resultado ni lanza', async () => {
+      const warnSpy = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      persistMock.mockRejectedValue(new Error('db down'));
+      sendMock.mockResolvedValue(accepted('id-1'));
+
+      const result = await service.sendWelcomeEmail(
+        'juan.perez@correo.com',
+        'Juan',
+      );
+
+      // Exactamente el mismo objeto que sin persistencia.
+      expect(result).toEqual({
+        ok: true,
+        template: 'welcome',
+        recipient: 'ju***@correo.com',
+        messageId: 'id-1',
+        attempts: 1,
+      });
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const line = String(warnSpy.mock.calls[0]?.[0] ?? '');
+      expect(line).toContain('EmailMessage persistence failed');
+      // Sin PII completa ni el mensaje crudo de la excepción.
+      expect(line).not.toContain('juan.perez');
+      expect(line).not.toContain('db down');
+      warnSpy.mockRestore();
+    });
+
+    it('el provider mock no persiste', async () => {
+      const mutable = envs as unknown as { MAIL_PROVIDER?: string };
+      const previous = mutable.MAIL_PROVIDER;
+      mutable.MAIL_PROVIDER = 'mock';
+      try {
+        const mockService = new MailService({ persist: persistMock });
+        const result = await mockService.sendVerificationEmail(
+          'user@example.com',
+          'tok',
+        );
+
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.code).toBe('MAIL_MOCK_PROVIDER');
+        }
+        expect(persistMock).not.toHaveBeenCalled();
+      } finally {
+        mutable.MAIL_PROVIDER = previous;
+      }
+    });
+
+    it('persiste proveedor real no configurado como fallo permanente', async () => {
+      const mutable = envs as unknown as {
+        MAIL_PROVIDER?: string;
+        RESEND_API_KEY?: string;
+      };
+      const previousProvider = mutable.MAIL_PROVIDER;
+      const previousKey = mutable.RESEND_API_KEY;
+      mutable.MAIL_PROVIDER = 'resend';
+      mutable.RESEND_API_KEY = undefined;
+      try {
+        const unconfigured = new MailService({ persist: persistMock });
+        const result = await unconfigured.sendVerificationEmail(
+          'user@example.com',
+          'tok',
+        );
+
+        expect(result.ok).toBe(false);
+        expect(persistMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            provider: 'resend',
+            providerMessageId: null,
+            status: 'send_failed',
+            errorCode: 'RESEND_NOT_CONFIGURED',
+            permanent: true,
+            attempts: 0,
+          }),
+        );
+      } finally {
+        mutable.MAIL_PROVIDER = previousProvider;
+        mutable.RESEND_API_KEY = previousKey;
+      }
+    });
+
+    it('solo persiste destinatario enmascarado, ids de contexto y metadatos', async () => {
+      sendMock.mockResolvedValue(accepted('id-9'));
+
+      await service.sendCareEpisodeRejectedEmail(
+        'juan.perez@correo.com',
+        'Juan',
+        {
+          vehicleId: 'vehicle-1',
+          careEpisodeId: 'episode-1',
+          title: 'Cambio de aceite',
+          serviceDate: null,
+          licensePlate: 'AB123CD',
+          workshopName: null,
+          rejectionReason: null,
+        },
+        {
+          userId: 'user-1',
+          workshopId: 'workshop-1',
+          dealershipId: 'dealership-1',
+          invitationId: 'invitation-1',
+          vehicleId: 'vehicle-1',
+          inviteId: 'invite-1',
+        },
+      );
+
+      const record = persistMock.mock.calls[0][0];
+      expect(record).toEqual(
+        expect.objectContaining({
+          template: 'care_episode_rejected',
+          recipientMasked: 'ju***@correo.com',
+          userId: 'user-1',
+          workshopId: 'workshop-1',
+          dealershipId: 'dealership-1',
+          invitationId: 'invitation-1',
+          vehicleId: 'vehicle-1',
+          claimInviteId: 'invite-1',
+          careEpisodeId: 'episode-1',
+        }),
+      );
+      // Nunca el email completo, la patente, el asunto ni el cuerpo.
+      const serialized = JSON.stringify(record);
+      expect(serialized).not.toContain('juan.perez');
+      expect(serialized).not.toContain('AB123CD');
+      expect(serialized).not.toContain('Cambio de aceite');
+      expect(record).not.toHaveProperty('subject');
+      expect(record).not.toHaveProperty('html');
     });
   });
 });
