@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TracerService } from '@nestjs/observe';
 import { ThrottlerModule } from '@nestjs/throttler';
@@ -10,10 +11,13 @@ import { ObserveModule } from './observe';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { PrismaModule } from './common/database/prisma.module';
+import { CacheModule } from './common/cache/cache.module';
 import { StorageModule } from './common/storage/storage.module';
 import { SuperadminBootstrapService } from './common/init/superadmin-bootstrap.service';
+import { TempUploadSweeper } from './common/uploads/temp-upload-sweeper.service';
 import { MailModule } from './common/mail/mail.module';
 import { AuthorizationModule } from './common/authorization.module';
+import { CsrfOriginGuard } from './common/guards/csrf-origin.guard';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { VehiclesModule } from './modules/vehicles/vehicles.module';
@@ -136,6 +140,7 @@ import { envs } from './config/envs';
       },
     ]),
     PrismaModule,
+    CacheModule,
     MailModule,
     StorageModule,
     AuthorizationModule,
@@ -152,6 +157,14 @@ import { envs } from './config/envs';
     VehicleClaimsModule,
   ],
   controllers: [AppController],
-  providers: [AppService, SuperadminBootstrapService],
+  providers: [
+    AppService,
+    SuperadminBootstrapService,
+    TempUploadSweeper,
+    // Mitigación CSRF global: valida Origin/Referer en métodos mutantes.
+    // Corre como guard de Nest (después de cookieParser, antes de los pipes),
+    // en log-only o enforce según CSRF_ORIGIN_ENFORCE.
+    { provide: APP_GUARD, useClass: CsrfOriginGuard },
+  ],
 })
 export class AppModule {}

@@ -1,7 +1,19 @@
 import * as Joi from 'joi';
 import * as dotenv from 'dotenv';
 
-dotenv.config();
+// M-12: en producción las variables las inyecta la plataforma y NO se carga
+// ningún archivo.
+// Fuera de producción se carga el `.env` estándar de dotenv, salvo que se pida
+// uno explícito por DOTENV_CONFIG_PATH/ENV_FILE (dotenv también reconoce
+// DOTENV_CONFIG_PATH por su cuenta; lo leemos acá para que un archivo explícito
+// funcione incluso en producción). NODE_ENV se evalúa del entorno del proceso,
+// no del archivo.
+const explicitEnvFile = process.env.DOTENV_CONFIG_PATH ?? process.env.ENV_FILE;
+if (explicitEnvFile) {
+  dotenv.config({ path: explicitEnvFile });
+} else if (process.env.NODE_ENV !== 'production') {
+  dotenv.config();
+}
 
 interface Ienvs {
   PORT: number;
@@ -43,6 +55,18 @@ interface Ienvs {
   MAX_LOGIN_ATTEMPTS: number;
   ACCOUNT_LOCKOUT_MINUTES: number;
   CORS_ORIGIN: string;
+  CORS_ORIGIN_PATTERNS: string;
+  /**
+   * SameSite de las cookies de sesión (access/refresh/impersonation).
+   * `none` (default de este PR) preserva el comportamiento actual; el objetivo
+   * final es `lax` una vez verificado el guard de Origin.
+   */
+  COOKIE_SAMESITE: 'lax' | 'strict' | 'none';
+  /**
+   * Modo del guard CSRF de Origin: `false` = log-only (default), `true` =
+   * rechaza con 403. Rollout: log-only → enforce → SameSite=lax.
+   */
+  CSRF_ORIGIN_ENFORCE: boolean;
   SUPER_ADMIN_EMAIL?: string;
   SUPER_ADMIN_PASS?: string;
   R2_REGION: string;
@@ -130,6 +154,20 @@ const schema = Joi.object({
   MAX_LOGIN_ATTEMPTS: Joi.number().default(5),
   ACCOUNT_LOCKOUT_MINUTES: Joi.number().default(15),
   CORS_ORIGIN: Joi.string().default('*'),
+  // Regex opcional (auto-anclada) para orígenes que rotan, típicamente
+  // previews de Vercel. Vacío = solo CORS_ORIGIN exacto.
+  CORS_ORIGIN_PATTERNS: Joi.string().allow('').default(''),
+  // Default `none` en este PR para que el deploy sea inocuo. El objetivo final
+  // es `lax` una vez verificado (en log-only y luego enforce) el guard de
+  // Origin: con `lax` el browser no manda la cookie en requests cross-site
+  // mutantes, que es la segunda capa de la mitigación CSRF.
+  COOKIE_SAMESITE: Joi.string().valid('lax', 'strict', 'none').default('none'),
+  // `false` = log-only (no bloquea), `true` = enforce (403). Se acepta la
+  // representación string `true|false` que llega desde el entorno.
+  CSRF_ORIGIN_ENFORCE: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(false),
   SUPER_ADMIN_EMAIL: Joi.string().email().optional(),
   SUPER_ADMIN_PASS: Joi.string().optional(),
   R2_REGION: Joi.string().required(),
