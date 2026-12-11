@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { MailService } from './mail.service';
 import { envs } from '../../config/envs';
 
@@ -157,6 +158,47 @@ describe('MailService', () => {
       if (!result.ok) {
         expect(result.permanent).toBe(true);
       }
+    });
+
+    it('loguea el mensaje del proveedor saneado y truncado en un rechazo permanente', async () => {
+      // Sin el detalle, un validation_error solo dice el código y no el motivo
+      // (dominio no verificado, from inválido, key restringida...).
+      const errorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const longMessage = `The domain is not verified re_abc123 owner@example.com ${'x'.repeat(400)}`;
+      sendMock.mockResolvedValue(
+        apiError('validation_error', 422, longMessage),
+      );
+
+      await service.sendWelcomeEmail('user@example.com', 'Juan');
+
+      const line = String(errorSpy.mock.calls[0]?.[0] ?? '');
+      expect(line).toContain('code=validation_error');
+      expect(line).toContain('detail="The domain is not verified');
+      // Nunca la API key cruda ni el email completo.
+      expect(line).not.toContain('re_abc123');
+      expect(line).not.toContain('owner@example.com');
+      expect(line).toContain('ow***@example.com');
+      // El detalle se trunca: la línea no crece con el payload del proveedor.
+      expect(line).not.toContain('x'.repeat(250));
+      expect(line.length).toBeLessThan(400);
+      errorSpy.mockRestore();
+    });
+
+    it('sanea caracteres de control del mensaje del proveedor', async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      sendMock.mockResolvedValue(
+        apiError('invalid_from_address', 422, 'linea1\nlinea2\u0000fin'),
+      );
+
+      await service.sendWelcomeEmail('user@example.com', 'Juan');
+
+      const line = String(errorSpy.mock.calls[0]?.[0] ?? '');
+      expect(line).toContain('detail="linea1 linea2 fin"');
+      errorSpy.mockRestore();
     });
 
     it('trata la falta de alcance de red como transitoria y la reintenta', async () => {

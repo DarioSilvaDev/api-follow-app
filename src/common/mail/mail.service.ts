@@ -58,6 +58,41 @@ const PERMANENT_ERROR_NAMES = new Set([
   'invalid_idempotent_request',
 ]);
 
+/**
+ * Largo máximo del mensaje del proveedor que se escribe en el log.
+ * Un rechazo de Resend puede traer un payload o un stack largo: el detalle
+ * útil está al principio y la línea no debe inflarse.
+ */
+const MAX_LOGGED_ERROR_DETAIL = 200;
+
+/**
+ * Mensaje del proveedor listo para loguear: sin caracteres de control, sin
+ * API keys y con los emails enmascarados (misma regla de PII que el
+ * `recipient`). Sin esto, un `validation_error` solo dice el código y no el
+ * motivo (dominio no verificado, from inválido, etc.).
+ */
+function describeProviderError(error: unknown): string {
+  const record =
+    typeof error === 'object' && error !== null
+      ? (error as { message?: unknown; name?: unknown })
+      : {};
+  const rawMessage =
+    typeof record.message === 'string' ? record.message.trim() : '';
+  const rawName = typeof record.name === 'string' ? record.name.trim() : '';
+  const raw = rawMessage || rawName || 'unknown';
+
+  const sanitized = raw
+    .replace(/\p{Cc}|\p{Cf}|\u2028|\u2029/gu, ' ')
+    .replace(/\bre_[A-Za-z0-9_-]+\b/g, 're_[REDACTED]')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, maskEmail)
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return sanitized.length > MAX_LOGGED_ERROR_DETAIL
+    ? `${sanitized.slice(0, MAX_LOGGED_ERROR_DETAIL)}…`
+    : sanitized;
+}
+
 /** Nombres de error de Resend que un reintento posterior puede resolver. */
 const TRANSIENT_ERROR_NAMES = new Set([
   'rate_limit_exceeded',
@@ -418,17 +453,22 @@ export class MailService {
           throw new Error('MAIL_PROVIDER_UNSUPPORTED');
         }
       } catch (error) {
-        const { code, permanent } = this.classify(
-          // Si abortamos nosotros, el SDK ya devolvió un `application_error`
-          // genérico; se lo reemplaza por el nuestro, que es preciso.
-          controller.signal.aborted ? { name: 'TimeoutError' } : error,
-        );
+        // Si abortamos nosotros, el SDK ya devolvió un `application_error`
+        // genérico; se lo reemplaza por el nuestro, que es preciso.
+        const classified = controller.signal.aborted
+          ? { name: 'TimeoutError' }
+          : error;
+        const { code, permanent } = this.classify(classified);
+        // Mensaje saneado del proveedor: es lo que permite diagnosticar un
+        // rechazo permanente (dominio no verificado, from inválido, key
+        // restringida) sin volver a desplegar.
+        const detail = describeProviderError(classified);
 
         if (permanent) {
           // Credenciales, remitente, payload o cuota: insistir no cambia el
           // resultado (D-113).
           this.logger.error(
-            `Mail rejected permanently (template=${template}, recipient=${recipient}, code=${code}, attempts=${attempt}, ${this.correlation(context)})`,
+            `Mail rejected permanently (template=${template}, recipient=${recipient}, code=${code}, detail="${detail}", attempts=${attempt}, ${this.correlation(context)})`,
           );
           return {
             ok: false,
@@ -453,7 +493,7 @@ export class MailService {
         }
 
         this.logger.error(
-          `Mail failed after retries (template=${template}, recipient=${recipient}, code=${code}, attempts=${attempt}, ${this.correlation(context)})`,
+          `Mail failed after retries (template=${template}, recipient=${recipient}, code=${code}, detail="${detail}", attempts=${attempt}, ${this.correlation(context)})`,
         );
         return {
           ok: false,
