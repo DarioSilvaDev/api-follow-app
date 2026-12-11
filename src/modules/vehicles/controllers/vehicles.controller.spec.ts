@@ -1,10 +1,13 @@
 import { ForbiddenException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 
 // Mock uuid (ESM module) before importing anything that transitively loads StorageR2Service
 jest.mock('uuid', () => ({ v4: () => 'test-uuid' }));
 
 import { VehiclesController } from './vehicles.controller';
 import { VehicleAccessService } from '../../../common/authorization/vehicle-access.service';
+import { ConditionalPermissionsGuard } from '../../../common/guards/conditional-permissions.guard';
+import { CONDITIONAL_PERMISSIONS_KEY } from '../../../common/decorators/conditional-permissions.decorator';
 import { PhotoResponseDto } from '../dto/photo-response.dto';
 import { DocumentResponseDto } from '../dto/document-response.dto';
 import { AuthenticatedUser } from '../../../common/types/auth.types';
@@ -729,6 +732,17 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
     });
 
     it('GET :id/history (getHistory) uses assertOwnershipOrSharedAccess with the active context', async () => {
+      // Fase B3: history.view se exige SOLO en WORKSHOP (PERSONAL/DEALERSHIP
+      // siguen autorizando por ownership/titularidad en el handler).
+      const target = VehiclesController.prototype.getHistory;
+      expect(Reflect.getMetadata(GUARDS_METADATA, target)).toContain(
+        ConditionalPermissionsGuard,
+      );
+      expect(Reflect.getMetadata(CONDITIONAL_PERMISSIONS_KEY, target)).toEqual({
+        contextType: 'WORKSHOP',
+        permissions: ['history.view'],
+      });
+
       stubHandler.execute.mockResolvedValue({ history: [] });
       await controller.getHistory(vehicleId, sharedUser, personalCtx);
       expect(
