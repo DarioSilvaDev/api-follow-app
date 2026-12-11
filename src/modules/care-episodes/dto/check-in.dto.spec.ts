@@ -125,6 +125,43 @@ describe('CheckInDto — ruta dual JSON/multipart (D-163)', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  // D-215 — flag de confirmación del celular del propietario.
+  it('JSON: ownerPhoneConfirmed conserva el booleano', async () => {
+    const dto = (await transform({
+      ...base,
+      mileageIn: 1000,
+      ownerPhoneConfirmed: true,
+    })) as CheckInDto;
+
+    expect(dto.ownerPhoneConfirmed).toBe(true);
+  });
+
+  it('multipart: ownerPhoneConfirmed normaliza "true"/"1"/"false"/"0"', async () => {
+    const yes = (await transform({
+      ...base,
+      mileageIn: '1000',
+      ownerPhoneConfirmed: '1',
+    })) as CheckInDto;
+    const no = (await transform({
+      ...base,
+      mileageIn: '1000',
+      ownerPhoneConfirmed: 'false',
+    })) as CheckInDto;
+
+    expect(yes.ownerPhoneConfirmed).toBe(true);
+    expect(no.ownerPhoneConfirmed).toBe(false);
+  });
+
+  it('multipart: ownerPhoneConfirmed no booleano responde 400', async () => {
+    await expect(
+      transform({
+        ...base,
+        mileageIn: '1000',
+        ownerPhoneConfirmed: 'yes',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('multipart: mileageInUnreadable no booleano responde 400', async () => {
     await expect(
       transform({ ...base, mileageInUnreadable: 'yes' }),

@@ -32,6 +32,7 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
       create: jest.Mock;
       findFirst: jest.Mock;
     };
+    vehicleOwnership: { findFirst: jest.Mock };
     $transaction: jest.Mock;
   };
   let eventEmitterMock: { emit: jest.Mock };
@@ -63,6 +64,12 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
       clientVersion: '6.19.3',
       meta: { target },
     });
+
+  /** Lee el primer argumento de un `jest.Mock` sin propagar `any` al spec. */
+  const firstCallArg = <T>(mock: jest.Mock): T => {
+    const calls = mock.mock.calls as unknown[][];
+    return calls[0]?.[0] as T;
+  };
 
   function makeDto(overrides: Partial<CheckInDto> = {}): CheckInDto {
     return {
@@ -100,6 +107,7 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
         create: jest.fn(),
         findFirst: jest.fn(),
       },
+      vehicleOwnership: { findFirst: jest.fn() },
       $transaction: jest.fn(async (cb: (tx: unknown) => unknown) =>
         cb(prismaMock),
       ),
@@ -141,6 +149,8 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     prismaMock.vehicleOwnerContact.findFirst.mockResolvedValue(null);
     prismaMock.vehicleOwnerContact.updateMany.mockResolvedValue({ count: 0 });
     prismaMock.vehicleOwnerContact.create.mockResolvedValue({ id: 'c1' });
+    // D-215: sin titular por defecto (el alta desde taller no crea ownership).
+    prismaMock.vehicleOwnership.findFirst.mockResolvedValue(null);
   });
 
   // ──────────────────────────────────────────────────────
@@ -194,6 +204,7 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     expect(prismaMock.vehicleOwnerContact.create).toHaveBeenCalledWith({
       data: {
         vehicleId: 'v1',
+        ownershipId: null,
         status: 'unavailable',
         source: 'workshop_counter',
         recordedByMemberId: memberId,
@@ -404,12 +415,21 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
   });
 
   it('guarda el celular normalizado a E.164 y enmascarado en la respuesta', async () => {
+    prismaMock.vehicleOwnership.findFirst.mockResolvedValue({
+      id: 'own-1',
+    });
+
     const result = await handler.execute(
       makeCommand({
         ownerPhone: { areaCode: '336', nationalNumber: '4687486' },
       }),
     );
 
+    expect(prismaMock.vehicleOwnership.findFirst).toHaveBeenCalledWith({
+      where: { vehicleId: 'v1', endsAt: null },
+      select: { id: true },
+      orderBy: { startsAt: 'desc' },
+    });
     expect(prismaMock.vehicleOwnerContact.updateMany).toHaveBeenCalledWith({
       where: { vehicleId: 'v1', isActive: true },
       data: { isActive: false },
@@ -417,6 +437,7 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     expect(prismaMock.vehicleOwnerContact.create).toHaveBeenCalledWith({
       data: {
         vehicleId: 'v1',
+        ownershipId: 'own-1',
         phoneE164: '+543364687486',
         phoneAreaCode: '336',
         phoneNationalNumber: '4687486',
@@ -429,6 +450,127 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
       status: 'available',
       phoneMasked: '…7486',
     });
+  });
+
+  it('número distinto con titularidad: nueva fila con ownershipId (D-215)', async () => {
+    prismaMock.vehicleOwnerContact.findFirst.mockResolvedValue({
+      status: 'available',
+      phoneE164: '+541122681000',
+    });
+    prismaMock.vehicleOwnership.findFirst.mockResolvedValue({ id: 'own-2' });
+
+    await handler.execute(
+      makeCommand({
+        ownerPhone: { areaCode: '336', nationalNumber: '4687486' },
+      }),
+    );
+
+    // El teléfono viejo NUNCA se pisa: se cierra y se inserta una fila nueva.
+    expect(prismaMock.vehicleOwnerContact.updateMany).toHaveBeenCalledWith({
+      where: { vehicleId: 'v1', isActive: true },
+      data: { isActive: false },
+    });
+    expect(prismaMock.vehicleOwnerContact.create).toHaveBeenCalledWith({
+      data: {
+        vehicleId: 'v1',
+        ownershipId: 'own-2',
+        phoneE164: '+543364687486',
+        phoneAreaCode: '336',
+        phoneNationalNumber: '4687486',
+        status: 'available',
+        source: 'workshop_counter',
+        recordedByMemberId: memberId,
+      },
+    });
+  });
+
+  it('sin titularidad vigente: contacto creado con ownershipId null (D-171/D-215)', async () => {
+    prismaMock.vehicleOwnership.findFirst.mockResolvedValue(null);
+
+    await handler.execute(
+      makeCommand({
+        ownerPhone: { areaCode: '336', nationalNumber: '4687486' },
+      }),
+    );
+
+    expect(prismaMock.vehicleOwnerContact.create).toHaveBeenCalledWith({
+      data: {
+        vehicleId: 'v1',
+        ownershipId: null,
+        phoneE164: '+543364687486',
+        phoneAreaCode: '336',
+        phoneNationalNumber: '4687486',
+        status: 'available',
+        source: 'workshop_counter',
+        recordedByMemberId: memberId,
+      },
+    });
+  });
+
+  it('mismo celular activo: no duplica el contacto (idempotente)', async () => {
+    prismaMock.vehicleOwnerContact.findFirst.mockResolvedValue({
+      status: 'available',
+      phoneE164: '+543364687486',
+    });
+
+    const result = await handler.execute(
+      makeCommand({
+        ownerPhone: { areaCode: '336', nationalNumber: '4687486' },
+      }),
+    );
+
+    expect(prismaMock.vehicleOwnerContact.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.vehicleOwnerContact.create).not.toHaveBeenCalled();
+    expect(prismaMock.vehicleOwnership.findFirst).not.toHaveBeenCalled();
+    expect(result.data.ownerContact).toEqual({
+      status: 'available',
+      phoneMasked: '…7486',
+    });
+  });
+
+  it('mismo celular confirmado: actualiza lastConfirmedAt SIN insertar (D-215)', async () => {
+    prismaMock.vehicleOwnerContact.findFirst.mockResolvedValue({
+      status: 'available',
+      phoneE164: '+543364687486',
+    });
+
+    await handler.execute(
+      makeCommand({
+        ownerPhone: { areaCode: '336', nationalNumber: '4687486' },
+        ownerPhoneConfirmed: true,
+      }),
+    );
+
+    const update = firstCallArg<{
+      where: { vehicleId: string; isActive: boolean };
+      data: { lastConfirmedAt: Date };
+    }>(prismaMock.vehicleOwnerContact.updateMany);
+    expect(prismaMock.vehicleOwnerContact.updateMany).toHaveBeenCalledTimes(1);
+    expect(update.where).toEqual({ vehicleId: 'v1', isActive: true });
+    expect(update.data.lastConfirmedAt).toBeInstanceOf(Date);
+    // Nunca se desactiva ni se crea: el número ya era el activo.
+    expect(prismaMock.vehicleOwnerContact.updateMany).not.toHaveBeenCalledWith({
+      where: { vehicleId: 'v1', isActive: true },
+      data: { isActive: false },
+    });
+    expect(prismaMock.vehicleOwnerContact.create).not.toHaveBeenCalled();
+  });
+
+  it('celular nuevo confirmado: INSERT con lastConfirmedAt (D-215)', async () => {
+    prismaMock.vehicleOwnership.findFirst.mockResolvedValue({ id: 'own-3' });
+
+    await handler.execute(
+      makeCommand({
+        ownerPhone: { areaCode: '336', nationalNumber: '4687486' },
+        ownerPhoneConfirmed: true,
+      }),
+    );
+
+    const created = firstCallArg<{
+      data: { ownershipId: string | null; lastConfirmedAt?: Date };
+    }>(prismaMock.vehicleOwnerContact.create);
+    expect(created.data.ownershipId).toBe('own-3');
+    expect(created.data.lastConfirmedAt).toBeInstanceOf(Date);
   });
 
   it('conserva el contacto activo existente cuando no se envía celular', async () => {
