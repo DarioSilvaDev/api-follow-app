@@ -67,6 +67,31 @@ export class AuthRequiredException extends CodedHttpException {
 }
 
 /**
+ * 401 de validación JWT (`JwtAuthGuard`): hay una sesión candidata (access
+ * token enviado por header/cookie, o refresh cookie) pero el access token no
+ * es utilizable (expirado, firma inválida, usuario inexistente/inactivo). El
+ * frontend puede intentar `POST /auth/refresh` antes de descartar la sesión.
+ * Nunca incluye el token ni la causa exacta.
+ */
+export class AccessTokenExpiredException extends CodedHttpException {
+  constructor(message = 'El token de acceso expiró o es inválido') {
+    super(HttpStatus.UNAUTHORIZED, message, ERROR_CODES.ACCESS_TOKEN_EXPIRED);
+  }
+}
+
+/**
+ * 401 de `GET /auth/me`: el access token era válido pero el usuario
+ * referenciado ya no existe. Un refresh re-firma para el mismo userId
+ * inexistente, así que no puede recuperar la sesión: el frontend debe ir a
+ * login sin reintentar.
+ */
+export class SessionInvalidException extends CodedHttpException {
+  constructor(message = 'La sesión ya no es válida') {
+    super(HttpStatus.UNAUTHORIZED, message, ERROR_CODES.SESSION_INVALID);
+  }
+}
+
+/**
  * C-2 reclamo público: el ticket JWT de 20 min que habilita el `commit` venció
  * o no pertenece al invite. 401 con código propio para que el frontend vuelva
  * al paso de verificación (T20) sin consumir el link.

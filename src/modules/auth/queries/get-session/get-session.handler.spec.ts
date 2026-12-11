@@ -1,5 +1,6 @@
-import { UnauthorizedException } from '@nestjs/common';
 import { GetSessionHandler } from './get-session.handler';
+import { SessionInvalidException } from '../../../../common/exceptions/coded.exception';
+import { ERROR_CODES } from '../../../../common/exceptions/error-codes';
 import { RoleService } from '../../services/role.service';
 
 describe('GetSessionHandler', () => {
@@ -238,14 +239,18 @@ describe('GetSessionHandler', () => {
   it('requiere un usuario autenticado existente', async () => {
     prismaMock.user.findUnique.mockResolvedValue(null);
 
-    let thrown: any;
+    let thrown: unknown;
     try {
       await handler.execute('user-1');
     } catch (err) {
       thrown = err;
     }
 
-    expect(thrown).toBeInstanceOf(UnauthorizedException);
+    // Terminal: el refresh re-firma para el mismo userId inexistente.
+    expect(thrown).toBeInstanceOf(SessionInvalidException);
+    expect((thrown as SessionInvalidException).getResponse()).toMatchObject({
+      code: ERROR_CODES.SESSION_INVALID,
+    });
   });
 
   it('impersonación: propaga impersonated/impersonatedBy y no los agrega si no aplica', async () => {

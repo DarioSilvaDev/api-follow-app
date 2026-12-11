@@ -1,5 +1,6 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import { SessionInvalidException } from '../../../../common/exceptions/coded.exception';
 import { RoleService } from '../../services/role.service';
 
 @Injectable()
@@ -72,7 +73,11 @@ export class GetSessionHandler {
     });
 
     if (!user) {
-      throw new UnauthorizedException('User not found');
+      // El access token ya fue validado por JwtAuthGuard: si el usuario no
+      // existe, un refresh re-firmaría para el mismo userId inexistente y el
+      // próximo request volvería a fallar. Código terminal: el frontend va a
+      // login sin gastar un refresh.
+      throw new SessionInvalidException();
     }
 
     const roles = await this.roleService.loadUserRoles(userId, true);
