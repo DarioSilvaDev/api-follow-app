@@ -64,6 +64,10 @@ export class AuthController {
   ) {}
 
   @Post('register')
+  // M-4: rate limit contra abuso de alta de cuentas (mass signup, email
+  // bombing). 5/10min por IP.
+  @Throttle({ default: { limit: 5, ttl: 600000 } })
+  @UseGuards(ThrottlerGuard)
   async register(@Body() dto: RegisterDto) {
     return this.registerHandler.execute(new RegisterCommand(dto));
   }
@@ -130,11 +134,19 @@ export class AuthController {
   }
 
   @Get('verify-email')
+  // M-4: rate limit por IP contra brute force de tokens de verificación.
+  // 10/10min (el token es de un solo uso y de 24h por defecto).
+  @Throttle({ default: { limit: 10, ttl: 600000 } })
+  @UseGuards(ThrottlerGuard)
   async verifyEmail(@Query() dto: VerifyEmailDto): Promise<string> {
     return this.verifyEmailHandler.execute(dto);
   }
 
   @Post('resend-verification')
+  // M-4: más estricto que verify: cada request dispara un email.
+  // 3/10min por IP contra email bombing.
+  @Throttle({ default: { limit: 3, ttl: 600000 } })
+  @UseGuards(ThrottlerGuard)
   async resendVerification(@Body() dto: ResendVerificationDto): Promise<void> {
     await this.resendVerificationHandler.execute(dto);
   }
