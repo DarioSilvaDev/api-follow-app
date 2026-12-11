@@ -13,7 +13,22 @@ import {
   emptyAttachmentGroups,
 } from '../../dto/care-episode-detail-response.dto';
 
-type DetailProjection = 'workshop' | 'owner' | 'other';
+type ProjectionKind = 'workshop' | 'owner' | 'other';
+
+/**
+ * Proyección de campos sensibles. En WORKSHOP se deriva de los permisos
+ * efectivos del rol del miembro (no del nombre del rol: D-8 permite
+ * permisos configurables). En los demás contextos se preserva la proyección
+ * vigente de ownership / acceso compartido.
+ */
+interface DetailProjection {
+  kind: ProjectionKind;
+  canReadCustomerNotes: boolean;
+  canReadInternalNotes: boolean;
+  canReadCloseDetails: boolean;
+  canReadRejection: boolean;
+  canSignAttachments: boolean;
+}
 
 /**
  * GetCareEpisodeHandler — GET /api/care-episodes/:id con proyección por actor (S1).
@@ -24,11 +39,14 @@ type DetailProjection = 'workshop' | 'owner' | 'other';
  *   3. WORKSHOP: episode.workshopId === ctx.workshopId + membresía activa → 404 si no.
  *      NO se usa assertWorkshopVehicleAccess (gap conocido: su SQL union no
  *      incluye care_episodes).
- * Proyección:
- *   - taller del episodio → customerComplaint + internalNotes visibles
+ * Proyección (Fase C — por permiso, no por nombre de rol):
+ *   - taller del episodio → campos sensibles según permisos del rol
+ *     (`care-episode.verify`, `care-episode.close`, `care-episode.attach`);
+ *     `care-episode.detail.read` es la puerta del endpoint, no de los campos.
  *   - dueño vigente       → customerComplaint visible, internalNotes null
- *   - shared/neutral      → ambos null (defense in depth en el mapping)
- * ?signed=true firma SOLO adjuntos activos (removedAt null).
+ *   - shared/neutral      → customerComplaint null (defense in depth)
+ * ?signed=true firma SOLO adjuntos activos (removedAt null) y solo cuando la
+ * proyección habilita evidencia.
  */
 @Injectable()
 export class GetCareEpisodeHandler {
@@ -165,8 +183,8 @@ export class GetCareEpisodeHandler {
         createdAt: a.createdAt,
       };
 
-      // Nunca firmar adjuntos removidos.
-      if (signed && !isRemoved) {
+      // Nunca firmar adjuntos removidos ni sin permiso de evidencia.
+      if (signed && projection.canSignAttachments && !isRemoved) {
         item.url = await this.storage.getSignedUrl(a.key);
         item.expiresAt = new Date(
           Date.now() + envs.SIGNED_URL_EXPIRES_SECONDS * 1000,
@@ -197,10 +215,17 @@ export class GetCareEpisodeHandler {
       status: episode.status,
       source: episode.source,
       verification: episode.verification,
-      // RF-9: el rechazo (y su motivo) se ve SOLO en el detalle.
-      rejectedAt: episode.rejectedAt ?? null,
-      rejectedByMemberId: episode.rejectedByMemberId ?? null,
-      rejectionReason: episode.rejectionReason ?? null,
+      // RF-9: el rechazo (y su motivo) se ve SOLO en el detalle. En WORKSHOP,
+      // el motivo y el memberId son internos (solo verificación).
+      rejectedAt: projection.canReadRejection
+        ? episode.rejectedAt ?? null
+        : null,
+      rejectedByMemberId: projection.canReadRejection
+        ? episode.rejectedByMemberId ?? null
+        : null,
+      rejectionReason: projection.canReadRejection
+        ? episode.rejectionReason ?? null
+        : null,
       title: episode.title ?? null,
       // D-TZ-4: fecha calendario → `YYYY-MM-DD` (no ISO). El resto de
       // timestamps del mismo payload sigue siendo instante.
@@ -208,10 +233,19 @@ export class GetCareEpisodeHandler {
       workshopId: episode.workshopId ?? null,
       workshopName: episode.workshopName ?? episode.workshop?.name ?? null,
       mileageIn: episode.mileageIn ?? null,
-      mileageOut: episode.mileageOut ?? null,
-      mileageOutUnreadable: episode.mileageOutUnreadable,
-      mileageOutUnreadableReason: episode.mileageOutUnreadableReason ?? null,
-      closeNotes: episode.closeNotes ?? null,
+      // Cierre técnico: en WORKSHOP solo con `care-episode.close`.
+      mileageOut: projection.canReadCloseDetails
+        ? episode.mileageOut ?? null
+        : null,
+      mileageOutUnreadable: projection.canReadCloseDetails
+        ? episode.mileageOutUnreadable
+        : false,
+      mileageOutUnreadableReason: projection.canReadCloseDetails
+        ? episode.mileageOutUnreadableReason ?? null
+        : null,
+      closeNotes: projection.canReadCloseDetails
+        ? episode.closeNotes ?? null
+        : null,
       serviceTypes: episode.serviceTypes.map((link) => ({
         serviceTypeId: link.serviceTypeId,
         code: link.serviceType?.code ?? null,
@@ -219,13 +253,19 @@ export class GetCareEpisodeHandler {
         customLabel: link.customLabel ?? null,
       })),
       customerComplaint:
-        projection === 'owner' || projection === 'workshop'
+        projection.kind === 'owner' || projection.kind === 'workshop'
           ? episode.customerComplaint
           : null,
-      customerNotes: episode.customerNotes ?? null,
-      internalNotes: projection === 'workshop' ? episode.internalNotes : null,
+      customerNotes: projection.canReadCustomerNotes
+        ? episode.customerNotes ?? null
+        : null,
+      internalNotes: projection.canReadInternalNotes
+        ? episode.internalNotes ?? null
+        : null,
       checkedInAt: episode.checkedInAt ?? null,
-      closedAt: episode.closedAt ?? null,
+      closedAt: projection.canReadCloseDetails
+        ? episode.closedAt ?? null
+        : null,
       createdAt: episode.createdAt,
       attachments: groups,
       attachmentCount,
@@ -246,7 +286,18 @@ export class GetCareEpisodeHandler {
       }
       const member = await this.prisma.workshopMember.findUnique({
         where: { id: ctx.memberId },
-        select: { workshopId: true, status: true },
+        select: {
+          workshopId: true,
+          status: true,
+          role: {
+            select: {
+              code: true,
+              permissions: {
+                select: { permission: { select: { code: true } } },
+              },
+            },
+          },
+        },
       });
       if (
         !member ||
@@ -255,7 +306,20 @@ export class GetCareEpisodeHandler {
       ) {
         throw new NotFoundException('CareEpisode', careEpisodeId);
       }
-      return 'workshop';
+
+      // Permisos del rol (D-8: configurable; no hard-codear `owner`).
+      const codes = new Set(
+        (member.role?.permissions ?? []).map((rp) => rp.permission.code),
+      );
+      return {
+        kind: 'workshop',
+        canReadCustomerNotes:
+          codes.has('care-episode.verify') || codes.has('care-episode.close'),
+        canReadInternalNotes: codes.has('care-episode.verify'),
+        canReadCloseDetails: codes.has('care-episode.close'),
+        canReadRejection: codes.has('care-episode.verify'),
+        canSignAttachments: codes.has('care-episode.attach'),
+      };
     }
 
     // ── PERSONAL / DEALERSHIP / PLATFORM: acceso por vehículo ──
@@ -278,10 +342,22 @@ export class GetCareEpisodeHandler {
         where: { vehicleId, userId: user.id, endsAt: null },
         select: { id: true },
       });
-      return owns ? 'owner' : 'other';
+      return this.vehicleProjection(owns ? 'owner' : 'other');
     }
 
     // DEALERSHIP titular / PLATFORM super_admin sin rol de dueño → neutral.
-    return 'other';
+    return this.vehicleProjection('other');
+  }
+
+  /** Proyección vigente para vehículo (sin cambios de contrato). */
+  private vehicleProjection(kind: Exclude<ProjectionKind, 'workshop'>): DetailProjection {
+    return {
+      kind,
+      canReadCustomerNotes: true,
+      canReadInternalNotes: false,
+      canReadCloseDetails: true,
+      canReadRejection: true,
+      canSignAttachments: true,
+    };
   }
 }

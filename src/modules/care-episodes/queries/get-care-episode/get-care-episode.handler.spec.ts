@@ -97,6 +97,25 @@ describe('GetCareEpisodeHandler — S1 detail with actor projection', () => {
     };
   }
 
+  const VIEWER_PERMISSIONS = [
+    'care-episode.detail.read',
+    'care-episode.verify',
+    'care-episode.attach',
+    'care-episode.close',
+  ];
+
+  /** Miembro activo con el rol configurable del viewer (Fase C). */
+  function activeMember(permissions: string[] = VIEWER_PERMISSIONS) {
+    return {
+      workshopId,
+      status: 'active',
+      role: {
+        code: 'owner',
+        permissions: permissions.map((code) => ({ permission: { code } })),
+      },
+    };
+  }
+
   beforeEach(() => {
     prismaMock = {
       careEpisode: { findUnique: jest.fn() },
@@ -224,10 +243,7 @@ describe('GetCareEpisodeHandler — S1 detail with actor projection', () => {
 
   it('taller del episodio: ve customerComplaint E internalNotes (membresía activa)', async () => {
     prismaMock.careEpisode.findUnique.mockResolvedValue(baseEpisode());
-    prismaMock.workshopMember.findUnique.mockResolvedValue({
-      workshopId,
-      status: 'active',
-    });
+    prismaMock.workshopMember.findUnique.mockResolvedValue(activeMember());
     prismaMock.careEpisodeAttachment.findMany.mockResolvedValue([]);
 
     const result = await handler.execute(careEpisodeId, user, workshopCtx, false);
@@ -265,6 +281,56 @@ describe('GetCareEpisodeHandler — S1 detail with actor projection', () => {
     ).rejects.toThrow(NotFoundException);
   });
 
+  it('empleado (solo detail.read): proyección limitada — sin notas internas, cierre ni rechazo', async () => {
+    prismaMock.careEpisode.findUnique.mockResolvedValue(
+      baseEpisode({
+        status: 'delivered',
+        verification: 'rejected',
+        rejectedAt: new Date('2026-09-11T12:00:00.000Z'),
+        rejectedByMemberId: 'm-9',
+        rejectionReason: 'Motivo interno',
+        mileageOut: 12390,
+        closeNotes: 'Cierre técnico',
+      }),
+    );
+    prismaMock.workshopMember.findUnique.mockResolvedValue(
+      activeMember(['care-episode.detail.read']),
+    );
+    prismaMock.careEpisodeAttachment.findMany.mockResolvedValue([]);
+
+    const result = await handler.execute(careEpisodeId, user, workshopCtx, false);
+
+    expect(result.customerComplaint).toBe('Ruido al frenar');
+    expect(result.customerNotes).toBeNull();
+    expect(result.internalNotes).toBeNull();
+    expect(result.closeNotes).toBeNull();
+    expect(result.mileageOut).toBeNull();
+    expect(result.rejectionReason).toBeNull();
+    expect(result.rejectedByMemberId).toBeNull();
+    expect(result.status).toBe('delivered');
+  });
+
+  it('rol personalizado con verify/close/attach conserva la proyección completa', async () => {
+    prismaMock.careEpisode.findUnique.mockResolvedValue(
+      baseEpisode({ closeNotes: 'Cierre técnico' }),
+    );
+    prismaMock.workshopMember.findUnique.mockResolvedValue(
+      activeMember([
+        'care-episode.detail.read',
+        'care-episode.verify',
+        'care-episode.close',
+        'care-episode.attach',
+      ]),
+    );
+    prismaMock.careEpisodeAttachment.findMany.mockResolvedValue([]);
+
+    const result = await handler.execute(careEpisodeId, user, workshopCtx, false);
+
+    expect(result.internalNotes).toBe('Nota interna del taller');
+    expect(result.customerNotes).toBe('Comentario del cliente');
+    expect(result.closeNotes).toBe('Cierre técnico');
+  });
+
   // ──────────────────────────────────────────────────────
   // serviceDate — fecha calendario (B-TZ-5 / D-TZ-4)
   // ──────────────────────────────────────────────────────
@@ -292,10 +358,7 @@ describe('GetCareEpisodeHandler — S1 detail with actor projection', () => {
     prismaMock.careEpisode.findUnique.mockResolvedValue(
       baseEpisode({ serviceDate: null }),
     );
-    prismaMock.workshopMember.findUnique.mockResolvedValue({
-      workshopId,
-      status: 'active',
-    });
+    prismaMock.workshopMember.findUnique.mockResolvedValue(activeMember());
     prismaMock.careEpisodeAttachment.findMany.mockResolvedValue([]);
 
     const result = await handler.execute(careEpisodeId, user, workshopCtx, false);
@@ -341,10 +404,7 @@ describe('GetCareEpisodeHandler — S1 detail with actor projection', () => {
         ],
       }),
     );
-    prismaMock.workshopMember.findUnique.mockResolvedValue({
-      workshopId,
-      status: 'active',
-    });
+    prismaMock.workshopMember.findUnique.mockResolvedValue(activeMember());
     prismaMock.careEpisodeAttachment.findMany.mockResolvedValue([]);
 
     const result = await handler.execute(careEpisodeId, user, workshopCtx, false);
@@ -377,10 +437,7 @@ describe('GetCareEpisodeHandler — S1 detail with actor projection', () => {
         mileageOutUnreadableReason: 'Tablero sin funcionar',
       }),
     );
-    prismaMock.workshopMember.findUnique.mockResolvedValue({
-      workshopId,
-      status: 'active',
-    });
+    prismaMock.workshopMember.findUnique.mockResolvedValue(activeMember());
     prismaMock.careEpisodeAttachment.findMany.mockResolvedValue([]);
 
     const result = await handler.execute(careEpisodeId, user, workshopCtx, false);
@@ -398,10 +455,7 @@ describe('GetCareEpisodeHandler — S1 detail with actor projection', () => {
     prismaMock.careEpisode.findUnique.mockResolvedValue(
       baseEpisode({ source: 'owner' }),
     );
-    prismaMock.workshopMember.findUnique.mockResolvedValue({
-      workshopId,
-      status: 'active',
-    });
+    prismaMock.workshopMember.findUnique.mockResolvedValue(activeMember());
     prismaMock.vehicleOwnership.findFirst.mockResolvedValue({ id: 'o-1' });
     prismaMock.careEpisodeAttachment.findMany.mockResolvedValue([]);
 
@@ -412,10 +466,7 @@ describe('GetCareEpisodeHandler — S1 detail with actor projection', () => {
 
   it('vehículo sin titular (alta desde taller) → vehicle.hasActiveOwner = false', async () => {
     prismaMock.careEpisode.findUnique.mockResolvedValue(baseEpisode());
-    prismaMock.workshopMember.findUnique.mockResolvedValue({
-      workshopId,
-      status: 'active',
-    });
+    prismaMock.workshopMember.findUnique.mockResolvedValue(activeMember());
     prismaMock.vehicleOwnership.findFirst.mockResolvedValue(null);
     prismaMock.careEpisodeAttachment.findMany.mockResolvedValue([]);
 
@@ -426,10 +477,7 @@ describe('GetCareEpisodeHandler — S1 detail with actor projection', () => {
 
   it('hasActiveOwner usa el mismo predicado que el alta de invite (primario activo, excluye co_owner)', async () => {
     prismaMock.careEpisode.findUnique.mockResolvedValue(baseEpisode());
-    prismaMock.workshopMember.findUnique.mockResolvedValue({
-      workshopId,
-      status: 'active',
-    });
+    prismaMock.workshopMember.findUnique.mockResolvedValue(activeMember());
     prismaMock.careEpisodeAttachment.findMany.mockResolvedValue([]);
 
     await handler.execute(careEpisodeId, user, workshopCtx, false);
@@ -497,6 +545,22 @@ describe('GetCareEpisodeHandler — S1 detail with actor projection', () => {
     ]);
 
     const result = await handler.execute(careEpisodeId, user, personalCtx, false);
+
+    expect(result.attachments.before[0].url).toBeUndefined();
+    expect(storageMock.getSignedUrl).not.toHaveBeenCalled();
+  });
+
+  it('WORKSHOP sin care-episode.attach: ?signed=true NO firma (Fase C)', async () => {
+    prismaMock.careEpisode.findUnique.mockResolvedValue(baseEpisode());
+    prismaMock.workshopMember.findUnique.mockResolvedValue(
+      activeMember(['care-episode.detail.read']),
+    );
+    prismaMock.careEpisodeAttachment.findMany.mockResolvedValue([
+      baseAttachment(),
+    ]);
+    storageMock.getSignedUrl.mockResolvedValue('https://signed/url');
+
+    const result = await handler.execute(careEpisodeId, user, workshopCtx, true);
 
     expect(result.attachments.before[0].url).toBeUndefined();
     expect(storageMock.getSignedUrl).not.toHaveBeenCalled();
