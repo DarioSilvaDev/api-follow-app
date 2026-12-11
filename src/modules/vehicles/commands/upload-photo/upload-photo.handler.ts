@@ -1,10 +1,12 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { StorageR2Service } from '../../../../common/storage/storage-r2.service';
 import { UploadPhotoCommand } from './upload-photo.command';
 
 @Injectable()
 export class UploadPhotoHandler {
+  private readonly logger = new Logger(UploadPhotoHandler.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageR2Service,
@@ -23,18 +25,32 @@ export class UploadPhotoHandler {
       `vehicles/${command.vehicleId}/photos`,
     );
 
-    const existingCount = await this.prisma.vehiclePhoto.count({
-      where: { vehicleId: command.vehicleId },
-    });
+    try {
+      const existingCount = await this.prisma.vehiclePhoto.count({
+        where: { vehicleId: command.vehicleId },
+      });
 
-    const photo = await this.prisma.vehiclePhoto.create({
-      data: {
-        vehicleId: command.vehicleId,
-        key,
-        isPrimary: existingCount === 0,
-      },
-    });
+      return await this.prisma.vehiclePhoto.create({
+        data: {
+          vehicleId: command.vehicleId,
+          key,
+          isPrimary: existingCount === 0,
+        },
+      });
+    } catch (error) {
+      // Compensación: si la persistencia falla, no dejar el blob huérfano.
+      await this.deleteUploadedBlob(key);
+      throw error;
+    }
+  }
 
-    return photo;
+  private async deleteUploadedBlob(key: string): Promise<void> {
+    try {
+      await this.storage.delete(key);
+    } catch (cleanupErr) {
+      this.logger.error(
+        `Cleanup failed for blob ${key}: ${(cleanupErr as Error).message}`,
+      );
+    }
   }
 }
