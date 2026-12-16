@@ -9,7 +9,7 @@ import { PrismaService } from '../../../../common/database/prisma.service';
 import { RoleCacheInvalidator } from '../../../../common/authorization/role-cache-invalidator.service';
 import {
   assertAllPermissionCodesResolved,
-  assertTenantAssignablePermissions,
+  assertWorkshopAssignablePermissions,
 } from '../../../../common/authorization/tenant-role-permissions';
 import {
   WORKSHOP_AUDIT_EVENTS,
@@ -81,7 +81,7 @@ export class UpdateRoleHandler {
           : [];
 
       assertAllPermissionCodesResolved(permissionCodes, permissions);
-      assertTenantAssignablePermissions(permissions);
+      assertWorkshopAssignablePermissions(permissions);
 
       // Recuperación del Owner: el set resultante debe conservar los 6
       // permisos operativos. Se evalúa después de resolver códigos para que

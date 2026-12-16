@@ -19,7 +19,7 @@ describe('ListAssignablePermissionsHandler', () => {
     const result = await handler.execute();
 
     expect(findMany).toHaveBeenCalledWith({
-      where: { module: { notIn: ['admin'] } },
+      where: { module: { notIn: ['admin', 'dealership'] } },
       orderBy: [{ module: 'asc' }, { code: 'asc' }],
     });
     expect(result).toEqual(rows);

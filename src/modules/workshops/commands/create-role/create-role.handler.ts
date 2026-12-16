@@ -7,7 +7,7 @@ import { PrismaService } from '../../../../common/database/prisma.service';
 import { PermissionCache } from '../../../../common/cache/permission-cache';
 import {
   assertAllPermissionCodesResolved,
-  assertTenantAssignablePermissions,
+  assertWorkshopAssignablePermissions,
 } from '../../../../common/authorization/tenant-role-permissions';
 import {
   WORKSHOP_AUDIT_EVENTS,
@@ -55,7 +55,7 @@ export class CreateRoleHandler {
         : [];
 
     assertAllPermissionCodesResolved(permissionCodes, permissions);
-    assertTenantAssignablePermissions(permissions);
+    assertWorkshopAssignablePermissions(permissions);
 
     const role = await this.prisma.$transaction(async (tx) => {
       const created = await tx.workshopRole.create({
