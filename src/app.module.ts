@@ -120,6 +120,17 @@ import { envs } from './config/envs';
         limit: 10,
         getTracker: (req: Record<string, any>) => req.user?.id ?? req.ip,
       },
+      // Transferencia de vehículo (POST /vehicles/:id/transfer): bucket por
+      // identidad. Cada solicitud crea un pending y dispara un email al
+      // destinatario; 10/hora corta el abuso sin afectar el uso legítimo.
+      // Mismo requisito de orden que dealershipVehicleCreate: JwtAuthGuard
+      // (clase) corre antes que ThrottlerGuard (método) para que req.user exista.
+      {
+        name: 'vehicleTransfer',
+        ttl: 3_600_000,
+        limit: 10,
+        getTracker: (req: Record<string, any>) => req.user?.id ?? req.ip,
+      },
       // C-2 — D-TL-C1/S-3: cuota por token del reclamo público. El valor de
       // módulo (5/300s) es el más estricto; cada ruta lo sobreescribe con
       // @Throttle (el bootstrap usa 10/60s). `getTracker` corre en el guard,

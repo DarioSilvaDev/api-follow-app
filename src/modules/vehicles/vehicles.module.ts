@@ -8,6 +8,8 @@ import { RegisterVehicleHandler } from './commands/register-vehicle/register-veh
 import { UpdateVehicleHandler } from './commands/update-vehicle/update-vehicle.handler';
 import { DeleteVehicleHandler } from './commands/delete-vehicle/delete-vehicle.handler';
 import { TransferVehicleHandler } from './commands/transfer-vehicle/transfer-vehicle.handler';
+import { TransferRecipientService } from './services/transfer-recipient.service';
+import { PreviewTransferRecipientHandler } from './queries/preview-transfer-recipient/preview-transfer-recipient.handler';
 import { RecordMileageHandler } from './commands/record-mileage/record-mileage.handler';
 import { GrantAccessHandler } from './commands/grant-access/grant-access.handler';
 import { GetVehicleHandler } from './queries/get-vehicle/get-vehicle.handler';
@@ -48,6 +50,8 @@ import { CorrectVinHandler } from './commands/correct-vin/correct-vin.handler';
     UpdateVehicleHandler,
     DeleteVehicleHandler,
     TransferVehicleHandler,
+    TransferRecipientService,
+    PreviewTransferRecipientHandler,
     RecordMileageHandler,
     GrantAccessHandler,
     GetVehicleHandler,

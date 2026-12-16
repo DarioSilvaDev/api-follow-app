@@ -1,5 +1,7 @@
 import { Type } from 'class-transformer';
 import {
+  Equals,
+  IsBoolean,
   IsIn,
   IsNotEmpty,
   IsOptional,
@@ -91,4 +93,14 @@ export class TransferVehicleDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  /**
+   * Confirmación explícita del emisor tras el paso de resumen del diálogo
+   * (mismo contrato que `AcceptTransferQrDto`): sin `true`, el backend no
+   * crea la solicitud. Evita transferencias accidentales por un submit
+   * directo sin pasar por la pantalla de confirmación.
+   */
+  @IsBoolean()
+  @Equals(true)
+  confirmation!: boolean;
 }

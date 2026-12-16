@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { ThrottlerGuard } from '@nestjs/throttler';
 
 // Mock uuid (ESM module) before importing anything that transitively loads StorageR2Service
 jest.mock('uuid', () => ({ v4: () => 'test-uuid' }));
@@ -35,6 +36,7 @@ import { RegisterVehicleHandler } from '../commands/register-vehicle/register-ve
 import { UpdateVehicleHandler } from '../commands/update-vehicle/update-vehicle.handler';
 import { DeleteVehicleHandler } from '../commands/delete-vehicle/delete-vehicle.handler';
 import { TransferVehicleHandler } from '../commands/transfer-vehicle/transfer-vehicle.handler';
+import { PreviewTransferRecipientHandler } from '../queries/preview-transfer-recipient/preview-transfer-recipient.handler';
 import { GrantAccessHandler } from '../commands/grant-access/grant-access.handler';
 import { AcceptTransferHandler } from '../commands/accept-transfer/accept-transfer.handler';
 import { RejectTransferHandler } from '../commands/reject-transfer/reject-transfer.handler';
@@ -151,6 +153,7 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
       stubHandler as unknown as UpdateVehicleHandler,
       stubHandler as unknown as DeleteVehicleHandler,
       stubHandler as unknown as TransferVehicleHandler,
+      stubHandler as unknown as PreviewTransferRecipientHandler,
       recordMileageHandler as unknown as RecordMileageHandler,
       stubHandler as unknown as GrantAccessHandler,
       stubHandler as unknown as GetVehicleHandler,
@@ -349,6 +352,40 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
         context: personalCtx,
       });
       expect(result).toEqual({ id: 'mi-1' });
+    });
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // POST :id/transfer — throttle por identidad
+  // ═══════════════════════════════════════════════════════════
+
+  describe('POST :id/transfer (throttle)', () => {
+    // @nestjs/throttler v6: metadata por bucket con nombre.
+    const THROTTLER_LIMIT = 'THROTTLER:LIMITvehicleTransfer';
+    const THROTTLER_TTL = 'THROTTLER:TTLvehicleTransfer';
+    const proto = VehiclesController.prototype as Record<string, unknown>;
+    const transferMethod = proto['transfer'] as object;
+
+    it('lleva ThrottlerGuard a nivel de método', () => {
+      const guards = (Reflect.getMetadata(GUARDS_METADATA, transferMethod) ??
+        []) as unknown[];
+      expect(guards).toContain(ThrottlerGuard);
+    });
+
+    it('usa el bucket vehicleTransfer con 10 req / 1h', () => {
+      expect(Reflect.getMetadata(THROTTLER_LIMIT, transferMethod)).toBe(10);
+      expect(Reflect.getMetadata(THROTTLER_TTL, transferMethod)).toBe(
+        3_600_000,
+      );
+    });
+
+    it('el preview lleva el mismo ThrottlerGuard y bucket (anti-enumeración)', () => {
+      const previewMethod = proto['previewTransfer'] as object;
+      const guards = (Reflect.getMetadata(GUARDS_METADATA, previewMethod) ??
+        []) as unknown[];
+      expect(guards).toContain(ThrottlerGuard);
+      expect(Reflect.getMetadata(THROTTLER_LIMIT, previewMethod)).toBe(10);
+      expect(Reflect.getMetadata(THROTTLER_TTL, previewMethod)).toBe(3_600_000);
     });
   });
 

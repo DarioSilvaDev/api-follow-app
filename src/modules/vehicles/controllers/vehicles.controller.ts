@@ -33,6 +33,7 @@ import { DealershipOnlyGuard } from '../../../common/guards/dealership-only.guar
 import { RegisterVehicleDto } from '../dto/register-vehicle.dto';
 import { UpdateVehicleDto } from '../dto/update-vehicle.dto';
 import { TransferVehicleDto } from '../dto/transfer-vehicle.dto';
+import { PreviewTransferRecipientDto } from '../dto/preview-transfer-recipient.dto';
 import { RecordMileageDto } from '../dto/record-mileage.dto';
 import { GrantAccessDto } from '../dto/grant-access.dto';
 import { UploadDocumentDto } from '../dto/upload-document.dto';
@@ -48,6 +49,7 @@ import { DeleteVehicleCommand } from '../commands/delete-vehicle/delete-vehicle.
 import { DeleteVehicleHandler } from '../commands/delete-vehicle/delete-vehicle.handler';
 import { TransferVehicleCommand } from '../commands/transfer-vehicle/transfer-vehicle.command';
 import { TransferVehicleHandler } from '../commands/transfer-vehicle/transfer-vehicle.handler';
+import { PreviewTransferRecipientHandler } from '../queries/preview-transfer-recipient/preview-transfer-recipient.handler';
 import { RecordMileageCommand } from '../commands/record-mileage/record-mileage.command';
 import { RecordMileageHandler } from '../commands/record-mileage/record-mileage.handler';
 import { GrantAccessCommand } from '../commands/grant-access/grant-access.command';
@@ -114,6 +116,7 @@ export class VehiclesController {
     private readonly updateVehicleHandler: UpdateVehicleHandler,
     private readonly deleteVehicleHandler: DeleteVehicleHandler,
     private readonly transferVehicleHandler: TransferVehicleHandler,
+    private readonly previewTransferRecipientHandler: PreviewTransferRecipientHandler,
     private readonly recordMileageHandler: RecordMileageHandler,
     private readonly grantAccessHandler: GrantAccessHandler,
     private readonly getVehicleHandler: GetVehicleHandler,
@@ -682,7 +685,25 @@ export class VehiclesController {
     await this.deleteVehicleHandler.execute(new DeleteVehicleCommand(id));
   }
 
+  /**
+   * Preview del resumen de transferencia (UX: revisar datos antes de enviar).
+   * Resuelve destinatario (nombre/apellido, alias) y vehículo sin crear nada.
+   * Mismo throttle por identidad que el alta: acota la enumeración de cuentas.
+   */
+  @Post(':id/transfer/preview')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ vehicleTransfer: { limit: 10, ttl: 3_600_000 } })
+  async previewTransfer(
+    @Param('id') id: string,
+    @Body() dto: PreviewTransferRecipientDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.previewTransferRecipientHandler.execute(id, user.id, dto);
+  }
+
   @Post(':id/transfer')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ vehicleTransfer: { limit: 10, ttl: 3_600_000 } })
   async transfer(
     @Param('id') id: string,
     @Body() dto: TransferVehicleDto,

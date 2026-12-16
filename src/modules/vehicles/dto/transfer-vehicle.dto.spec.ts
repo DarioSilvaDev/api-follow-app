@@ -31,6 +31,7 @@ describe('TransferVehicleDto — recipient email|alias (contrato PM)', () => {
     const errors = await validateBody({
       recipient: { type: 'email', value: 'destino@example.com' },
       notes: 'Hola',
+      confirmation: true,
     });
     expect(errors).toHaveLength(0);
   });
@@ -38,6 +39,7 @@ describe('TransferVehicleDto — recipient email|alias (contrato PM)', () => {
   it('acepta recipient por email sin notes (notes opcional)', async () => {
     const errors = await validateBody({
       recipient: { type: 'email', value: 'destino@example.com' },
+      confirmation: true,
     });
     expect(errors).toHaveLength(0);
   });
@@ -45,6 +47,7 @@ describe('TransferVehicleDto — recipient email|alias (contrato PM)', () => {
   it('acepta recipient por alias con mayúsculas (regex con a-z A-Z)', async () => {
     const errors = await validateBody({
       recipient: { type: 'alias', value: 'Juan-9' },
+      confirmation: true,
     });
     expect(errors).toHaveLength(0);
   });
@@ -52,23 +55,31 @@ describe('TransferVehicleDto — recipient email|alias (contrato PM)', () => {
   it('rechaza type inválido ("phone")', async () => {
     const errors = await validateBody({
       recipient: { type: 'phone', value: '123' },
+      confirmation: true,
     });
     expect(hasErrorOn(errors, 'type')).toBe(true);
   });
 
   it('rechaza recipient ausente', async () => {
-    const errors = await validateBody({ notes: 'sin destinatario' });
+    const errors = await validateBody({
+      notes: 'sin destinatario',
+      confirmation: true,
+    });
     expect(hasErrorOn(errors, 'recipient')).toBe(true);
   });
 
   it('rechaza type ausente dentro de recipient', async () => {
-    const errors = await validateBody({ recipient: { value: 'x@y.com' } });
+    const errors = await validateBody({
+      recipient: { value: 'x@y.com' },
+      confirmation: true,
+    });
     expect(hasErrorOn(errors, 'type')).toBe(true);
   });
 
   it('rechaza value vacío con type email', async () => {
     const errors = await validateBody({
       recipient: { type: 'email', value: '' },
+      confirmation: true,
     });
     expect(hasErrorOn(errors, 'value')).toBe(true);
   });
@@ -76,6 +87,7 @@ describe('TransferVehicleDto — recipient email|alias (contrato PM)', () => {
   it('rechaza email malformado con type email', async () => {
     const errors = await validateBody({
       recipient: { type: 'email', value: 'no-es-un-email' },
+      confirmation: true,
     });
     expect(hasErrorOn(errors, 'value')).toBe(true);
   });
@@ -83,6 +95,7 @@ describe('TransferVehicleDto — recipient email|alias (contrato PM)', () => {
   it('rechaza alias fuera de la regex con type alias', async () => {
     const errors = await validateBody({
       recipient: { type: 'alias', value: '@bad@alias' },
+      confirmation: true,
     });
     expect(hasErrorOn(errors, 'value')).toBe(true);
   });
@@ -90,6 +103,7 @@ describe('TransferVehicleDto — recipient email|alias (contrato PM)', () => {
   it('rechaza alias demasiado corto con type alias', async () => {
     const errors = await validateBody({
       recipient: { type: 'alias', value: 'ab' },
+      confirmation: true,
     });
     expect(hasErrorOn(errors, 'value')).toBe(true);
   });
@@ -98,7 +112,33 @@ describe('TransferVehicleDto — recipient email|alias (contrato PM)', () => {
     const errors = await validateBody({
       recipient: { type: 'email', value: 'destino@example.com' },
       notes: 123,
+      confirmation: true,
     });
     expect(hasErrorOn(errors, 'notes')).toBe(true);
+  });
+
+  // ─── Confirmación explícita (UX: resumen antes de enviar) ─────────────
+
+  it('rechaza confirmation ausente (la confirmación es obligatoria)', async () => {
+    const errors = await validateBody({
+      recipient: { type: 'email', value: 'destino@example.com' },
+    });
+    expect(hasErrorOn(errors, 'confirmation')).toBe(true);
+  });
+
+  it('rechaza confirmation=false (debe ser true)', async () => {
+    const errors = await validateBody({
+      recipient: { type: 'email', value: 'destino@example.com' },
+      confirmation: false,
+    });
+    expect(hasErrorOn(errors, 'confirmation')).toBe(true);
+  });
+
+  it('rechaza confirmation no booleana', async () => {
+    const errors = await validateBody({
+      recipient: { type: 'email', value: 'destino@example.com' },
+      confirmation: 'true',
+    });
+    expect(hasErrorOn(errors, 'confirmation')).toBe(true);
   });
 });

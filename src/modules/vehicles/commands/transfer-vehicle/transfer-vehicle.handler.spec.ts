@@ -1,8 +1,10 @@
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { BadRequestException } from '@nestjs/common';
 import { CodedHttpException } from '../../../../common/exceptions/coded.exception';
 import { ERROR_CODES } from '../../../../common/exceptions/error-codes';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { VehicleTransferRequestedEvent } from '../../events/vehicle-transfer-requested.event';
+import { TransferRecipientService } from '../../services/transfer-recipient.service';
 import { TransferVehicleHandler } from './transfer-vehicle.handler';
 import { TransferVehicleCommand } from './transfer-vehicle.command';
 
@@ -24,14 +26,14 @@ describe('TransferVehicleHandler — transfer por email o alias (contrato PM)', 
   ) =>
     new TransferVehicleCommand(
       vehicleId,
-      { recipient: { type: 'email', value: to }, notes },
+      { recipient: { type: 'email', value: to }, notes, confirmation: true },
       from,
     );
 
   const aliasCommand = (to: string, from = 'from-1', vehicleId = 'vehicle-1') =>
     new TransferVehicleCommand(
       vehicleId,
-      { recipient: { type: 'alias', value: to } },
+      { recipient: { type: 'alias', value: to }, confirmation: true },
       from,
     );
 
@@ -73,7 +75,29 @@ describe('TransferVehicleHandler — transfer por email o alias (contrato PM)', 
     handler = new TransferVehicleHandler(
       prismaMock as unknown as PrismaService,
       eventEmitterMock as unknown as EventEmitter2,
+      new TransferRecipientService(prismaMock as unknown as PrismaService),
     );
+  });
+
+  // ─── Confirmación explícita (defensa en profundidad) ─────────────────
+
+  it('sin confirmation → 400 y no se toca la base ni se emite el evento', async () => {
+    const cmd = new TransferVehicleCommand(
+      'vehicle-1',
+      {
+        recipient: { type: 'email', value: 'to@example.com' },
+        confirmation: false,
+      },
+      'from-1',
+    );
+
+    const thrown = await capture(cmd);
+
+    expect(thrown).toBeInstanceOf(BadRequestException);
+    expect(thrown.message).toBe('Debes confirmar la transferencia');
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.vehicleTransfer.create).not.toHaveBeenCalled();
+    expect(eventEmitterMock.emit).not.toHaveBeenCalled();
   });
 
   // ─── Resolución por alias ─────────────────────────────────────────────

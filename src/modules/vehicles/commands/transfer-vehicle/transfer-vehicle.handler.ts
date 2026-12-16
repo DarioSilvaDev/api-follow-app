@@ -2,14 +2,15 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  BadRequestException,
   HttpStatus,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { CodedHttpException } from '../../../../common/exceptions/coded.exception';
 import { ERROR_CODES } from '../../../../common/exceptions/error-codes';
-import { TRANSFER_RECIPIENT_TYPE_ALIAS } from '../../dto/transfer-vehicle.dto';
 import { VehicleTransferRequestedEvent } from '../../events/vehicle-transfer-requested.event';
+import { TransferRecipientService } from '../../services/transfer-recipient.service';
 import { TransferVehicleCommand } from './transfer-vehicle.command';
 
 @Injectable()
@@ -17,38 +18,23 @@ export class TransferVehicleHandler {
   constructor(
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly recipientService: TransferRecipientService,
   ) {}
 
   async execute(command: TransferVehicleCommand) {
-    const { type, value } = command.dto.recipient;
+    // Defensa en profundidad (además del @Equals(true) del DTO): mismo
+    // criterio que AcceptTransferQrHandler para la transferencia por QR.
+    if (!command.dto.confirmation) {
+      throw new BadRequestException('Debes confirmar la transferencia');
+    }
 
     // Canal: email (comportamiento histórico conservado) o alias (contrato PM).
-    // El alias se normaliza SIEMPRE (trim + lowercase); la unicidad
-    // case-insensitive ya está garantizada por el índice funcional LOWER(alias),
-    // por lo que el where usa el valor normalizado tal cual (sin LOWER extra).
-    let toUserId: string;
-    if (type === TRANSFER_RECIPIENT_TYPE_ALIAS) {
-      const normalizedAlias = value.trim().toLowerCase();
-      const aliasUser = await this.prisma.user.findUnique({
-        where: { alias: normalizedAlias },
-      });
-      if (!aliasUser) {
-        throw this.recipientNotFound();
-      }
-      toUserId = aliasUser.id;
-    } else {
-      const emailUser = await this.prisma.user.findUnique({
-        where: { email: value },
-      });
-      if (!emailUser) {
-        throw this.recipientNotFound();
-      }
-      toUserId = emailUser.id;
-    }
-
-    if (toUserId === command.fromUserId) {
-      throw this.selfTransfer();
-    }
+    // La resolución y el 400 anti-enumeración viven en el servicio compartido
+    // con el preview de confirmación (paridad de respuestas garantizada).
+    const recipient = await this.recipientService.resolve(command.dto.recipient);
+    this.recipientService.assertNotSelf(recipient.id, command.fromUserId);
+    const toUserId = recipient.id;
+    const { type } = command.dto.recipient;
 
     const vehicle = await this.prisma.vehicle.findUnique({
       where: { id: command.vehicleId },
@@ -116,29 +102,7 @@ export class TransferVehicleHandler {
     return transfer;
   }
 
-  /**
-   * Security Review #12 (P1): mensaje genérico para no revelar si el canal
-   * (email o alias) existe (anti-enumeración). Paridad verificada por test:
-   * alias inexistente responde idéntico a email inexistente.
-   */
-  private recipientNotFound(): CodedHttpException {
-    return new CodedHttpException(
-      HttpStatus.BAD_REQUEST,
-      'Unable to transfer the vehicle to the specified recipient',
-      ERROR_CODES.VALIDATION_ERROR,
-      { code: 'TRANSFER_RECIPIENT_NOT_FOUND' },
-    );
-  }
-
-  private selfTransfer(): CodedHttpException {
-    return new CodedHttpException(
-      HttpStatus.BAD_REQUEST,
-      'Cannot transfer vehicle to yourself',
-      ERROR_CODES.VALIDATION_ERROR,
-      { code: 'TRANSFER_SELF' },
-    );
-  }
-
+  /** D-092: ya hay una solicitud pendiente vigente para el vehículo. */
   private pendingTransfer(): CodedHttpException {
     return new CodedHttpException(
       HttpStatus.BAD_REQUEST,
