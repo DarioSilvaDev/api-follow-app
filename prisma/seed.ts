@@ -677,6 +677,44 @@ const permissions = [
     code: 'admin.specialties.delete',
     description: 'Delete specialties',
   },
+  // Catálogo de tipos de atención y sus vínculos M:N con especialidades.
+  // Solo super_admin (recibe todos los permisos); el resto de roles los
+  // obtiene por asignación explícita.
+  {
+    module: 'admin',
+    resource: 'service-types',
+    action: 'list',
+    code: 'admin.service-types.list',
+    description: 'List service types and their specialty links',
+  },
+  {
+    module: 'admin',
+    resource: 'service-types',
+    action: 'create',
+    code: 'admin.service-types.create',
+    description: 'Create service types',
+  },
+  {
+    module: 'admin',
+    resource: 'service-types',
+    action: 'update',
+    code: 'admin.service-types.update',
+    description: 'Update service types',
+  },
+  {
+    module: 'admin',
+    resource: 'service-types',
+    action: 'delete',
+    code: 'admin.service-types.delete',
+    description: 'Delete unused service types',
+  },
+  {
+    module: 'admin',
+    resource: 'service-types',
+    action: 'link',
+    code: 'admin.service-types.link',
+    description: 'Link and unlink specialties to service types',
+  },
   {
     module: 'admin',
     resource: 'vehicles',

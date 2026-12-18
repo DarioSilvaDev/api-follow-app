@@ -35,6 +35,11 @@ import { CreateSpecialtyHandler } from './commands/create-specialty/create-speci
 import { UpdateSpecialtyHandler } from './commands/update-specialty/update-specialty.handler';
 import { DeleteSpecialtyHandler } from './commands/delete-specialty/delete-specialty.handler';
 import { ListAdminSpecialtiesHandler } from './queries/list-specialties/list-specialties.handler';
+import { CreateServiceTypeHandler } from './commands/create-service-type/create-service-type.handler';
+import { UpdateServiceTypeHandler } from './commands/update-service-type/update-service-type.handler';
+import { DeleteServiceTypeHandler } from './commands/delete-service-type/delete-service-type.handler';
+import { SetServiceTypeSpecialtiesHandler } from './commands/set-service-type-specialties/set-service-type-specialties.handler';
+import { ListAdminServiceTypesHandler } from './queries/list-service-types/list-service-types.handler';
 import { ListRolesHandler } from '../workshops/queries/list-roles/list-roles.handler';
 import { CreateDealershipHandler } from './commands/create-dealership/create-dealership.handler';
 import { ReinviteDealershipInvitationHandler } from './commands/reinvite-dealership-invitation/reinvite-dealership-invitation.handler';
@@ -103,6 +108,11 @@ import { DeleteRoleHandler as DeleteDealershipRoleHandler } from '../dealerships
     UpdateSpecialtyHandler,
     DeleteSpecialtyHandler,
     ListAdminSpecialtiesHandler,
+    CreateServiceTypeHandler,
+    UpdateServiceTypeHandler,
+    DeleteServiceTypeHandler,
+    SetServiceTypeSpecialtiesHandler,
+    ListAdminServiceTypesHandler,
     CreateDealershipHandler,
     ReinviteDealershipInvitationHandler,
     ListDealershipsHandler,

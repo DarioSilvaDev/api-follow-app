@@ -93,6 +93,19 @@ import { UpdateSpecialtyHandler } from '../commands/update-specialty/update-spec
 import { DeleteSpecialtyCommand } from '../commands/delete-specialty/delete-specialty.command';
 import { DeleteSpecialtyHandler } from '../commands/delete-specialty/delete-specialty.handler';
 import { ListAdminSpecialtiesHandler } from '../queries/list-specialties/list-specialties.handler';
+import { CreateServiceTypeDto } from '../dto/create-service-type.dto';
+import { UpdateServiceTypeDto } from '../dto/update-service-type.dto';
+import { SetServiceTypeSpecialtiesDto } from '../dto/set-service-type-specialties.dto';
+import { ServiceTypeResponseDto } from '../dto/service-type-response.dto';
+import { CreateServiceTypeCommand } from '../commands/create-service-type/create-service-type.command';
+import { CreateServiceTypeHandler } from '../commands/create-service-type/create-service-type.handler';
+import { UpdateServiceTypeCommand } from '../commands/update-service-type/update-service-type.command';
+import { UpdateServiceTypeHandler } from '../commands/update-service-type/update-service-type.handler';
+import { DeleteServiceTypeCommand } from '../commands/delete-service-type/delete-service-type.command';
+import { DeleteServiceTypeHandler } from '../commands/delete-service-type/delete-service-type.handler';
+import { SetServiceTypeSpecialtiesCommand } from '../commands/set-service-type-specialties/set-service-type-specialties.command';
+import { SetServiceTypeSpecialtiesHandler } from '../commands/set-service-type-specialties/set-service-type-specialties.handler';
+import { ListAdminServiceTypesHandler } from '../queries/list-service-types/list-service-types.handler';
 import { SpecialtyResponseDto } from '../../workshops/dto/specialty-response.dto';
 import { ImpersonateHandler } from '../commands/impersonate/impersonate.handler';
 import { ListRolesHandler } from '../../workshops/queries/list-roles/list-roles.handler';
@@ -188,6 +201,11 @@ export class AdministrationController {
     private readonly updateSpecialtyHandler: UpdateSpecialtyHandler,
     private readonly deleteSpecialtyHandler: DeleteSpecialtyHandler,
     private readonly listAdminSpecialtiesHandler: ListAdminSpecialtiesHandler,
+    private readonly createServiceTypeHandler: CreateServiceTypeHandler,
+    private readonly updateServiceTypeHandler: UpdateServiceTypeHandler,
+    private readonly deleteServiceTypeHandler: DeleteServiceTypeHandler,
+    private readonly setServiceTypeSpecialtiesHandler: SetServiceTypeSpecialtiesHandler,
+    private readonly listAdminServiceTypesHandler: ListAdminServiceTypesHandler,
     private readonly impersonateHandler: ImpersonateHandler,
     private readonly createDealershipHandler: CreateDealershipHandler,
     private readonly reinviteDealershipInvitationHandler: ReinviteDealershipInvitationHandler,
@@ -587,6 +605,71 @@ export class AdministrationController {
   @Permissions('admin.specialties.delete')
   async deleteSpecialty(@Param('id') id: string) {
     await this.deleteSpecialtyHandler.execute(new DeleteSpecialtyCommand(id));
+  }
+
+  @Get('service-types')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.service-types.list')
+  async listServiceTypes() {
+    const serviceTypes = await this.listAdminServiceTypesHandler.execute();
+    return serviceTypes.map(ServiceTypeResponseDto.from);
+  }
+
+  @Post('service-types')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.service-types.create')
+  async createServiceType(@Body() dto: CreateServiceTypeDto) {
+    const serviceType = await this.createServiceTypeHandler.execute(
+      new CreateServiceTypeCommand(dto),
+    );
+    return {
+      id: serviceType.id,
+      code: serviceType.code,
+      name: serviceType.name,
+      description: serviceType.description,
+      isActive: serviceType.isActive,
+    };
+  }
+
+  @Patch('service-types/:id')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.service-types.update')
+  async updateServiceType(
+    @Param('id') id: string,
+    @Body() dto: UpdateServiceTypeDto,
+  ) {
+    const serviceType = await this.updateServiceTypeHandler.execute(
+      new UpdateServiceTypeCommand(id, dto),
+    );
+    return {
+      id: serviceType.id,
+      code: serviceType.code,
+      name: serviceType.name,
+      description: serviceType.description,
+      isActive: serviceType.isActive,
+    };
+  }
+
+  @Delete('service-types/:id')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.service-types.delete')
+  async deleteServiceType(@Param('id') id: string) {
+    await this.deleteServiceTypeHandler.execute(
+      new DeleteServiceTypeCommand(id),
+    );
+  }
+
+  @Put('service-types/:id/specialties')
+  @UseGuards(PermissionsGuard)
+  @Permissions('admin.service-types.link')
+  async setServiceTypeSpecialties(
+    @Param('id') id: string,
+    @Body() dto: SetServiceTypeSpecialtiesDto,
+  ) {
+    const serviceType = await this.setServiceTypeSpecialtiesHandler.execute(
+      new SetServiceTypeSpecialtiesCommand(id, dto),
+    );
+    return ServiceTypeResponseDto.from(serviceType);
   }
 
   @Get('vehicles')

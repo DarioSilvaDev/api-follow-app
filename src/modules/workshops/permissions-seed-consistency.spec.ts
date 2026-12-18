@@ -104,6 +104,24 @@ describe('Permissions <-> seed consistency (Lote 1)', () => {
     }
   });
 
+  it('service-types admin permissions stay super_admin-only', () => {
+    const adminMatch = seedContent.match(
+      /\[SystemRoleType\.admin\]\s*:\s*\[([\s\S]*?)\n {2}\]/m,
+    );
+    expect(adminMatch).not.toBeNull();
+    const adminBlock = adminMatch ? adminMatch[1] : '';
+    const serviceTypePermissions = [
+      'admin.service-types.list',
+      'admin.service-types.create',
+      'admin.service-types.update',
+      'admin.service-types.delete',
+      'admin.service-types.link',
+    ];
+    for (const code of serviceTypePermissions) {
+      expect(adminBlock).not.toContain(code);
+    }
+  });
+
   it('constants mirror seed for owner workshop permissions', () => {
     const constPath = path.join(
       process.cwd(),
