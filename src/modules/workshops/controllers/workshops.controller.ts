@@ -21,6 +21,7 @@ import { ActiveContext } from '../../../common/context/decorators/current-contex
 import type { CurrentContext } from '../../../common/context/interfaces/current-context.interface';
 import { UpdateWorkshopDto } from '../dto/update-workshop.dto';
 import { CreateBranchDto } from '../dto/create-branch.dto';
+import { UpdateBranchDto } from '../dto/update-branch.dto';
 import { InviteMemberDto } from '../dto/invite-member.dto';
 import { AcceptInvitationDto } from '../dto/accept-invitation.dto';
 import { UpdateMemberRoleDto } from '../dto/update-member-role.dto';
@@ -32,6 +33,8 @@ import { UpdateWorkshopCommand } from '../commands/update-workshop/update-worksh
 import { UpdateWorkshopHandler } from '../commands/update-workshop/update-workshop.handler';
 import { CreateBranchCommand } from '../commands/create-branch/create-branch.command';
 import { CreateBranchHandler } from '../commands/create-branch/create-branch.handler';
+import { UpdateBranchCommand } from '../commands/update-branch/update-branch.command';
+import { UpdateBranchHandler } from '../commands/update-branch/update-branch.handler';
 import { InviteMemberCommand } from '../commands/invite-member/invite-member.command';
 import { InviteMemberHandler } from '../commands/invite-member/invite-member.handler';
 import { AcceptInvitationCommand } from '../commands/accept-invitation/accept-invitation.command';
@@ -72,6 +75,7 @@ export class WorkshopsController {
   constructor(
     private readonly updateWorkshopHandler: UpdateWorkshopHandler,
     private readonly createBranchHandler: CreateBranchHandler,
+    private readonly updateBranchHandler: UpdateBranchHandler,
     private readonly inviteMemberHandler: InviteMemberHandler,
     private readonly acceptInvitationHandler: AcceptInvitationHandler,
     private readonly updateMemberRoleHandler: UpdateMemberRoleHandler,
@@ -156,6 +160,19 @@ export class WorkshopsController {
   ) {
     return this.createBranchHandler.execute(
       new CreateBranchCommand(workshopId, dto),
+    );
+  }
+
+  @Patch(':id/branches/:branchId')
+  @UseGuards(WorkshopGuard, PermissionsGuard)
+  @Permissions('workshop.branch.update')
+  async updateBranch(
+    @Param('id') workshopId: string,
+    @Param('branchId') branchId: string,
+    @Body() dto: UpdateBranchDto,
+  ) {
+    return this.updateBranchHandler.execute(
+      new UpdateBranchCommand(workshopId, branchId, dto),
     );
   }
 

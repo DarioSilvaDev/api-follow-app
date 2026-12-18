@@ -8,6 +8,7 @@ import { WizardController } from './controllers/wizard.controller';
 import { AuthorizationModule } from '../../common/authorization.module';
 import { UpdateWorkshopHandler } from './commands/update-workshop/update-workshop.handler';
 import { CreateBranchHandler } from './commands/create-branch/create-branch.handler';
+import { UpdateBranchHandler } from './commands/update-branch/update-branch.handler';
 import { InviteMemberHandler } from './commands/invite-member/invite-member.handler';
 import { AcceptInvitationHandler } from './commands/accept-invitation/accept-invitation.handler';
 import { UpdateMemberRoleHandler } from './commands/update-member-role/update-member-role.handler';
@@ -55,6 +56,7 @@ import { envs } from '../../config/envs';
   providers: [
     UpdateWorkshopHandler,
     CreateBranchHandler,
+    UpdateBranchHandler,
     InviteMemberHandler,
     AcceptInvitationHandler,
     UpdateMemberRoleHandler,

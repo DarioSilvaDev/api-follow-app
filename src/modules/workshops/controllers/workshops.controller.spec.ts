@@ -47,6 +47,21 @@ describe('WorkshopsController — protected workshop reads', () => {
     },
   );
 
+  it('PATCH :id/branches/:branchId exige WorkshopGuard → PermissionsGuard con workshop.branch.update', () => {
+    const guards = (metadataFor(
+      'updateBranch',
+      GUARDS_METADATA,
+    ) ?? []) as Function[];
+    expect(guards).toContain(WorkshopGuard);
+    expect(guards).toContain(PermissionsGuard);
+    expect(guards.indexOf(WorkshopGuard)).toBeLessThan(
+      guards.indexOf(PermissionsGuard),
+    );
+    expect(metadataFor('updateBranch', PERMISSIONS_KEY)).toEqual([
+      'workshop.branch.update',
+    ]);
+  });
+
   it('GET :id/invitations NO expone token ni PII de invitedBy (Fase C)', async () => {
     const handler = {
       execute: jest.fn().mockResolvedValue([

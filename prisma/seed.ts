@@ -106,6 +106,13 @@ const permissions = [
   },
   {
     module: 'workshop',
+    resource: 'branch',
+    action: 'update',
+    code: 'workshop.branch.update',
+    description: 'Update workshop branch data',
+  },
+  {
+    module: 'workshop',
     resource: 'hours',
     action: 'set',
     code: 'workshop.hours.set',
@@ -998,6 +1005,7 @@ const systemWorkshopRolePermissions: Record<string, string[]> = {
     // workshop
     'workshop.update',
     'workshop.branch.create',
+    'workshop.branch.update',
     'workshop.hours.set',
     'workshop.specialties.manage',
     'workshop.specialties.list',

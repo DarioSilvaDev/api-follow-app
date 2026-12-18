@@ -46,6 +46,7 @@ export const WORKSHOP_ROLE_PERMISSIONS: Record<string, string[]> = {
     // workshop
     'workshop.update',
     'workshop.branch.create',
+    'workshop.branch.update',
     'workshop.hours.set',
     'workshop.specialties.manage',
     'workshop.specialties.list',
