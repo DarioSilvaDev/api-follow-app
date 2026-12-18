@@ -5618,3 +5618,30 @@ quien trae el auto; política de retención/borrado de ese PII.
 **Backend (defensa en profundidad, sin contrato nuevo):** `POST /care-episodes` y `POST /care-episodes/check-in` rechazan con 400 `Branch is not active` si la sucursal existe y pertenece al contexto pero está dada de baja (`isActive === false` en el handler). Se mantiene 404 si no existe y 403 si es de otro taller. No se agrega permiso, endpoint, evento ni columna.
 
 **Consecuencias:** el copy es voseo ("necesitás", "agregá") y siempre dice "sucursales activas". Hay que actualizar los tours que referencian "Nueva atención"/"Registrar servicio". Queda pendiente (no resuelto aquí): listar/reactivar sucursales inactivas (BE-002) y validar unicidad de sede en backend (BE-003).
+
+---
+
+## D-215 - Contacto del propietario asociado al período de propiedad + confirmación explícita *(enmienda de D-161/D-173)*
+
+**Fecha:** 2026-12-09 · **Estado:** ACCEPTED · **Tipo:** Data / Backend / API
+
+**Contexto:** el registro activo `VehicleOwnerContact` (D-161/D-173) guarda el celular canónico E.164, pero no sabe *de quién* es ese dato: un mismo número puede corresponder a períodos de propiedad distintos y el lookup del taller necesita distinguir "contacto vigente" de "contacto del titular anterior". El alta desde taller no crea titularidad (D-171), así que no siempre hay un período al que asociar.
+
+**Decisión (aprobada por el usuario 2026-12-09):**
+
+1. `vehicle_owner_contacts.ownership_id UUID NULL` → FK a `vehicle_ownerships(id)`, `ON DELETE SET NULL ON UPDATE CASCADE`, con índice simple `vehicle_owner_contacts_ownership_id_idx`. Define `VehicleOwnerContact.ownershipId` / `VehicleOwnership.ownerContacts` en Prisma.
+2. `last_confirmed_at TIMESTAMP(3) NULL`: última vez que el taller **confirmó explícitamente** el dato. Se setea con `new Date()` cuando el DTO trae `ownerPhoneConfirmed: true`; si el número ya era el activo, se actualiza solo esa columna (`updateMany` sobre la fila activa) **sin INSERT**. No se setea por el solo hecho de registrar un número sin confirmación. Distinto de `created_at`/`updated_at` (auditoría de fila) y del timestamp del episodio.
+3. El check-in resuelve el período vigente con `vehicleOwnership.findFirst({ where: { vehicleId, endsAt: null }, orderBy: { startsAt: 'desc' } })` **dentro de la transacción** y solo cuando va a INSERTar. `userId == null` (concesionaria) también se asocia; `ownershipId` queda `null` si no hay titular (D-171).
+4. Historial intacto: si el número cambia → `isActive=false` en la fila anterior + INSERT nuevo con `ownershipId` del período actual; si no viene teléfono → no se borra nada; nunca se UPDATEa el teléfono de una fila existente. Un número anterior puede volver a insertarse en otro momento.
+
+**Razón:** asociar a la **titularidad** (y no a `User`) evita duplicar identidad cuando el titular es una concesionaria y respeta D-171. `ON DELETE SET NULL` preserva el historial del contacto aunque se elimine el período.
+
+**Precisión del fundador (2026-12-09):** cuando cambia el titular, el número de celular **nunca** es el mismo. Por lo tanto no existe el caso "mismo número con nuevo período de propiedad": un cambio de titular siempre produce un `isActive=false` + INSERT nuevo con el `ownershipId` vigente. La confirmación del mismo número solo refresca `lastConfirmedAt` dentro del período actual; no hace falta reasociar la fila activa.
+
+**Alternativas descartadas:** (A) columna `is_current`: duplica `is_active` y puede divergir; (B) columna `phone` adicional: ya existen `phoneE164` + display `phoneAreaCode`/`phoneNationalNumber` (D-173); (C) `@@unique([ownershipId, phoneE164])`: impediría reinsertar un número anterior del mismo propietario y rompería el historial de correcciones; (D) `ON DELETE CASCADE`: destruiría un dato histórico por borrar un período; (E) `ownershipId` NOT NULL: contradice D-171.
+
+**Consecuencias:** migración aditiva `20261209120000_owner_contact_ownership` (sin transformación de datos: las filas existentes quedan con `ownership_id = NULL`). Contrato: nuevo campo opcional **`ownerPhoneConfirmed`** en `CheckInDto` (JSON booleano; multipart `'true'/'1'/'false'/'0'`, validado con `@IsBoolean`); el frontend debe enviarlo si quiere dejar constancia de la confirmación. El lookup de Fase 1 consume el registro activo y compara con la titularidad vigente; este cambio **no** modifica `lookup-vehicle`. Sin permisos, eventos ni seed nuevos.
+
+---
+
+**Registro de implementación (2026-12-09):** FASE 2 (modelo de dominio/persistencia) del plan de "contacto del propietario". Archivos: `prisma/schema.prisma`, `prisma/migrations/20261209120000_owner_contact_ownership/migration.sql`, `src/modules/care-episodes/commands/check-in/check-in.handler.ts`, `src/modules/care-episodes/dto/check-in.dto.ts` y sus specs.
