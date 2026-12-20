@@ -11,12 +11,8 @@ import {
 } from '../../claim-messages';
 import { VerifyClaimCommand } from './verify-claim.command';
 import { VerifyClaimHandler } from './verify-claim.handler';
-import {
-  ClaimChallengeService,
-  CLAIM_RANGE_WIDTH_KM,
-} from '../../services/claim-challenge.service';
+import { ClaimChallengeService } from '../../services/claim-challenge.service';
 import { ClaimInviteSnapshot } from '../../services/claim-state.service';
-import { CLAIM_TICKET_TTL_SECONDS } from '../../services/claim-token.service';
 
 async function capture(promise: Promise<unknown>): Promise<unknown> {
   try {
@@ -67,9 +63,9 @@ describe('VerifyClaimHandler — T3/T4/T5/T6/T19', () => {
         id: vehicleId,
         licensePlate: 'AB123CD',
         vin: '8AJHA9CD0P1234567',
+        vinLast6: null,
         deletedAt: null,
       },
-      mileageIn: 45_123,
       ...overrides,
     };
   }
@@ -146,32 +142,26 @@ describe('VerifyClaimHandler — T3/T4/T5/T6/T19', () => {
     expect(state.registerFailure).not.toHaveBeenCalled();
   });
 
-  describe('anti-enumeración: los 4 fallos son byte-idénticos (§6.6)', () => {
+  describe('anti-enumeración: los 3 fallos son byte-idénticos (§6.6)', () => {
     async function failureResponse(
       build: () => VerifyClaimCommand,
-      inviteOverrides: Partial<ClaimInviteSnapshot> = {},
     ): Promise<string> {
-      state.loadByToken.mockResolvedValue(invite(inviteOverrides));
+      state.loadByToken.mockResolvedValue(invite());
       const error = await capture(handler.execute(build()));
       expect(error).toBeInstanceOf(BadRequestException);
       return JSON.stringify((error as BadRequestException).getResponse());
     }
 
-    it('patente ajena, VIN incorrecto, rango incorrecto y factor faltante devuelven lo mismo', async () => {
+    it('patente ajena, VIN incorrecto y factor faltante devuelven lo mismo', async () => {
       const wrongPlate = await failureResponse(() =>
         command({ licensePlate: 'ZZ999ZZ' }),
       );
       const wrongVin = await failureResponse(() =>
-        command({ vinLast4: '0000' }),
-      );
-      const wrongRange = await failureResponse(
-        () => command({ mileageRangeId: 'r999' }),
-        { vehicle: { ...invite().vehicle, vin: null } },
+        command({ vinLast6: '000000' }),
       );
       const missingFactor = await failureResponse(() => command());
 
       expect(wrongVin).toBe(wrongPlate);
-      expect(wrongRange).toBe(wrongPlate);
       expect(missingFactor).toBe(wrongPlate);
 
       const parsed = JSON.parse(wrongPlate) as { message: string };
@@ -187,7 +177,7 @@ describe('VerifyClaimHandler — T3/T4/T5/T6/T19', () => {
         failedAttempts: 3,
       });
 
-      await capture(handler.execute(command({ vinLast4: '0000' })));
+      await capture(handler.execute(command({ vinLast6: '000000' })));
 
       expect(state.registerFailure).toHaveBeenCalledWith(
         expect.objectContaining({ id: inviteId }),
@@ -219,7 +209,7 @@ describe('VerifyClaimHandler — T3/T4/T5/T6/T19', () => {
         failedAttempts: 5,
       });
 
-      await capture(handler.execute(command({ vinLast4: '0000' })));
+      await capture(handler.execute(command({ vinLast6: '000000' })));
 
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         'vehicle-claim.revoked',
@@ -234,100 +224,41 @@ describe('VerifyClaimHandler — T3/T4/T5/T6/T19', () => {
     });
   });
 
-  describe('precedencia de factores (F-2)', () => {
-    it('con VIN ignora por completo mileageRangeId', async () => {
-      state.loadByToken.mockResolvedValue(invite());
-      const verifyRange = jest.spyOn(challenge, 'verifyRange');
-
-      const result = await handler.execute(
-        command({ vinLast4: '4567', mileageRangeId: 'unknown' }),
+  describe('factor VIN (F-2)', () => {
+    it('compara los últimos 6 del VIN normalizando espacios y minúsculas', async () => {
+      state.loadByToken.mockResolvedValue(
+        invite({
+          vehicle: {
+            ...invite().vehicle,
+            vin: '8AJHA9CD0P123ABC',
+          },
+        }),
       );
 
-      expect(verifyRange).not.toHaveBeenCalled();
-      expect(result).toEqual({
-        data: {
-          status: 'verified',
-          ticket: 'ticket-jwt',
-          expiresIn: CLAIM_TICKET_TTL_SECONDS,
-        },
-      });
-    });
-
-    it('compara los últimos 4 del VIN normalizando espacios y minúsculas', async () => {
-      state.loadByToken.mockResolvedValue(invite());
-
-      const result = await handler.execute(command({ vinLast4: ' 4567 ' }));
+      const result = await handler.execute(command({ vinLast6: ' 123abc ' }));
 
       expect(result.data).toMatchObject({ status: 'verified' });
     });
 
-    it('sin VIN usa el rango de odómetro y acepta el correcto', async () => {
-      const mileageIn = 45_123;
+    it('usa el vinLast6 guardado cuando el vehículo no tiene VIN completo', async () => {
       state.loadByToken.mockResolvedValue(
         invite({
-          vehicle: { ...invite().vehicle, vin: null },
-          mileageIn,
+          vehicle: {
+            ...invite().vehicle,
+            vin: null,
+            vinLast6: '234567',
+          },
         }),
       );
-      const built = challenge.build(inviteId, mileageIn);
-      const validId = built.options
-        .filter((o) => o.id !== 'unknown')
-        .find(
-          (o) => challenge.verifyRange(inviteId, mileageIn, o.id) === 'valid',
-        )?.id;
-      expect(validId).toBeDefined();
 
-      const result = await handler.execute(
-        command({ mileageRangeId: validId }),
-      );
+      const result = await handler.execute(command({ vinLast6: '23-45 67' }));
 
-      expect(result).toEqual({
-        data: {
-          status: 'verified',
-          ticket: 'ticket-jwt',
-          expiresIn: CLAIM_TICKET_TTL_SECONDS,
-        },
-      });
-      expect(state.markVerified).toHaveBeenCalledWith(
-        expect.objectContaining({ id: inviteId }),
-      );
-      expect(eventEmitter.emit).toHaveBeenCalledWith(
-        'vehicle-claim.verified',
-        expect.objectContaining({ inviteId, vehicleId, workshopId }),
-      );
-      expect(
-        Math.floor(mileageIn / CLAIM_RANGE_WIDTH_KM) * CLAIM_RANGE_WIDTH_KM,
-      ).toBe(45_000);
+      expect(result.data).toMatchObject({ status: 'verified' });
     });
 
-    it('"No lo sé" deriva a manual_review sin gastar intento', async () => {
+    it('sin VIN deriva a manual_review sin gastar intento (AC-25)', async () => {
       state.loadByToken.mockResolvedValue(
         invite({ vehicle: { ...invite().vehicle, vin: null } }),
-      );
-
-      const result = await handler.execute(
-        command({ mileageRangeId: 'unknown' }),
-      );
-
-      expect(result).toEqual({
-        data: { status: 'manual_review', ticket: 'ticket-jwt' },
-      });
-      expect(state.markManualReview).toHaveBeenCalledWith(
-        expect.objectContaining({ id: inviteId }),
-      );
-      expect(state.registerFailure).not.toHaveBeenCalled();
-      expect(eventEmitter.emit).toHaveBeenCalledWith(
-        'vehicle-claim.manual-review',
-        expect.objectContaining({ inviteId, vehicleId, workshopId }),
-      );
-    });
-
-    it('sin VIN y sin odómetro la patente sola nunca verifica (AC-25)', async () => {
-      state.loadByToken.mockResolvedValue(
-        invite({
-          vehicle: { ...invite().vehicle, vin: null },
-          mileageIn: null,
-        }),
       );
 
       const result = await handler.execute(command());
@@ -335,16 +266,20 @@ describe('VerifyClaimHandler — T3/T4/T5/T6/T19', () => {
       expect(result).toEqual({
         data: { status: 'manual_review', ticket: 'ticket-jwt' },
       });
+      expect(state.markManualReview).toHaveBeenCalledWith(
+        expect.objectContaining({ id: inviteId }),
+      );
       expect(state.markVerified).not.toHaveBeenCalled();
       expect(state.registerFailure).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        'vehicle-claim.manual-review',
+        expect.objectContaining({ inviteId, vehicleId, workshopId }),
+      );
     });
 
-    it('sin VIN y sin odómetro una patente distinta sí falla', async () => {
+    it('sin VIN una patente distinta sí falla', async () => {
       state.loadByToken.mockResolvedValue(
-        invite({
-          vehicle: { ...invite().vehicle, vin: null },
-          mileageIn: null,
-        }),
+        invite({ vehicle: { ...invite().vehicle, vin: null } }),
       );
 
       const error = await capture(
@@ -360,7 +295,7 @@ describe('VerifyClaimHandler — T3/T4/T5/T6/T19', () => {
   it('el verify exitoso no pasa por la transición de revisión manual', async () => {
     state.loadByToken.mockResolvedValue(invite());
 
-    await handler.execute(command({ vinLast4: '4567' }));
+    await handler.execute(command({ vinLast6: '234567' }));
 
     expect(state.markManualReview).not.toHaveBeenCalled();
     expect(state.registerFailure).not.toHaveBeenCalled();

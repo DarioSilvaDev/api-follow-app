@@ -25,7 +25,7 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     vehicleBrand: { findUnique: jest.Mock };
     vehicleModel: { findUnique: jest.Mock };
     vehicleVersion: { findUnique: jest.Mock };
-    vehicle: { findUnique: jest.Mock; create: jest.Mock };
+    vehicle: { findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
     careEpisode: { create: jest.Mock };
     vehicleOwnerContact: {
       updateMany: jest.Mock;
@@ -74,6 +74,7 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
   function makeDto(overrides: Partial<CheckInDto> = {}): CheckInDto {
     return {
       licensePlate: 'ABC123',
+      vinLast6: '123456',
       branchId,
       mileageIn: 45000,
       ...overrides,
@@ -100,7 +101,11 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
       vehicleBrand: { findUnique: jest.fn() },
       vehicleModel: { findUnique: jest.fn() },
       vehicleVersion: { findUnique: jest.fn() },
-      vehicle: { findUnique: jest.fn(), create: jest.fn() },
+      vehicle: {
+        findUnique: jest.fn(),
+        create: jest.fn(),
+        update: jest.fn().mockResolvedValue({}),
+      },
       careEpisode: { create: jest.fn() },
       vehicleOwnerContact: {
         updateMany: jest.fn(),
@@ -136,6 +141,7 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     prismaMock.vehicle.create.mockResolvedValue({
       id: 'v1',
       vin: null,
+      vinLast6: '123456',
       deletedAt: null,
     });
     prismaMock.careEpisode.create.mockResolvedValue({
@@ -178,12 +184,12 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     expect(prismaMock.vehicle.create).toHaveBeenCalledWith({
       data: {
         licensePlate: 'ABC123',
-        vin: null,
+        vinLast6: '123456',
         versionId: null,
         brandName: null,
         modelName: null,
       },
-      select: { id: true, vin: true, deletedAt: true },
+      select: { id: true, vin: true, vinLast6: true, deletedAt: true },
     });
     expect(prismaMock.careEpisode.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -236,12 +242,11 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     prismaMock.vehicle.findUnique.mockResolvedValue({
       id: 'v-existing',
       vin: '1HGCM82633A123456',
+      vinLast6: '123456',
       deletedAt: null,
     });
 
-    const result = await handler.execute(
-      makeCommand({ vin: '1HGCM82633A123456' }),
-    );
+    const result = await handler.execute(makeCommand({ vinLast6: '123456' }));
 
     expect(result.data.vehicleCreated).toBe(false);
     expect(prismaMock.vehicle.create).not.toHaveBeenCalled();
@@ -252,20 +257,20 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     );
   });
 
-  it('normaliza placa y VIN (trim + uppercase)', async () => {
+  it('normaliza placa y los últimos 6 del VIN (trim + uppercase, sin espacios ni guiones)', async () => {
     await handler.execute(
-      makeCommand({ licensePlate: '  abc123  ', vin: ' 1hgcm82633a123456 ' }),
+      makeCommand({ licensePlate: '  abc123  ', vinLast6: ' 12-3 456 ' }),
     );
 
     expect(prismaMock.vehicle.findUnique).toHaveBeenCalledWith({
       where: { licensePlate: 'ABC123' },
-      select: { id: true, vin: true, deletedAt: true },
+      select: { id: true, vin: true, vinLast6: true, deletedAt: true },
     });
     expect(prismaMock.vehicle.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           licensePlate: 'ABC123',
-          vin: '1HGCM82633A123456',
+          vinLast6: '123456',
         }),
       }),
     );
@@ -764,6 +769,7 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     prismaMock.vehicle.findUnique.mockResolvedValue({
       id: 'v-deleted',
       vin: null,
+      vinLast6: null,
       deletedAt: new Date(),
     });
 
@@ -775,26 +781,49 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     expect(eventEmitterMock.emit).not.toHaveBeenCalled();
   });
 
-  it('rechaza 409 si el VIN no coincide con el vehículo registrado', async () => {
+  it('rechaza 409 si los últimos 6 no coinciden con el sufijo registrado', async () => {
     prismaMock.vehicle.findUnique.mockResolvedValue({
       id: 'v1',
-      vin: '1HGCM82633A123456',
+      vin: null,
+      vinLast6: '654321',
       deletedAt: null,
     });
 
     await expect(
-      handler.execute(makeCommand({ vin: '5YJ3E1EA7HF123456' })),
+      handler.execute(makeCommand({ vinLast6: '123456' })),
     ).rejects.toThrow(ConflictException);
     expect(prismaMock.careEpisode.create).not.toHaveBeenCalled();
   });
 
-  it('rechaza 409 si el VIN ya pertenece a otro vehículo (P2002)', async () => {
-    prismaMock.vehicle.create.mockRejectedValue(p2002(['vin']));
+  it('rechaza 409 si los últimos 6 no coinciden con el VIN completo (legacy)', async () => {
+    prismaMock.vehicle.findUnique.mockResolvedValue({
+      id: 'v1',
+      vin: '1HGCM82633A123456',
+      vinLast6: null,
+      deletedAt: null,
+    });
 
     await expect(
-      handler.execute(makeCommand({ vin: '1HGCM82633A123456' })),
-    ).rejects.toThrow('VIN ya registrado en otro vehículo');
-    expect(eventEmitterMock.emit).not.toHaveBeenCalled();
+      handler.execute(makeCommand({ vinLast6: '999999' })),
+    ).rejects.toThrow(ConflictException);
+    expect(prismaMock.careEpisode.create).not.toHaveBeenCalled();
+  });
+
+  it('setea vinLast6 cuando el vehículo no tiene ni VIN ni sufijo', async () => {
+    prismaMock.vehicle.findUnique.mockResolvedValue({
+      id: 'v1',
+      vin: null,
+      vinLast6: null,
+      deletedAt: null,
+    });
+
+    await handler.execute(makeCommand({ vinLast6: '123456' }));
+
+    expect(prismaMock.vehicle.update).toHaveBeenCalledWith({
+      where: { id: 'v1' },
+      data: { vinLast6: '123456' },
+    });
+    expect(prismaMock.careEpisode.create).toHaveBeenCalledTimes(1);
   });
 
   it('ante la carrera de placa (P2002) re-lee el vehículo y crea sólo la atención', async () => {
@@ -807,6 +836,7 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
       .mockResolvedValueOnce({
         id: 'v-race',
         vin: null,
+        vinLast6: '123456',
         deletedAt: null,
       });
     prismaMock.vehicle.create.mockRejectedValue(p2002(['license_plate']));

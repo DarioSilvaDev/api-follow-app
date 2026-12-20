@@ -10,18 +10,16 @@ import {
 import type { ClaimChallengeResponse } from '../../dto/public-claim-response.dto';
 import { ClaimChallengeService } from '../../services/claim-challenge.service';
 import { ClaimStateService } from '../../services/claim-state.service';
+import { effectiveVinLast6 } from '../../../../common/validation/vin';
 import { normalizeLicensePlate } from '../../utils/claim-input';
 
 /**
  * GetClaimChallengeHandler — `GET /public/:token/challenge?licensePlate=`.
  *
  * Plate-gated: si la patente no coincide con la del invite, responde el mismo
- * 400 único que `verify` (anti-enumeración). Devuelve el factor aplicable y,
- * sólo para odómetro, las 4-6 opciones + "No lo sé" (F-3/D-TL-VC-13).
- *
- * Con VIN registrado el factor es `vin` y `options` queda vacío: el frontend
- * muestra el input de últimos 4. Sin VIN ni odómetro → `manual_review` sin
- * opciones. El backend nunca indica cuál rango es el correcto.
+ * 400 único que `verify` (anti-enumeración). Devuelve el factor aplicable:
+ * `vin` si hay sufijo del VIN registrado (el frontend muestra el input de
+ * últimos 6) o `manual_review` si no hay dato verificable. Nunca hay opciones.
  */
 @Injectable()
 export class GetClaimChallengeHandler {
@@ -53,14 +51,8 @@ export class GetClaimChallengeHandler {
     }
 
     const factor = this.challenge.resolveFactor(
-      invite.vehicle.vin,
-      invite.mileageIn,
+      effectiveVinLast6(invite.vehicle.vinLast6, invite.vehicle.vin),
     );
-
-    const mileageIn = invite.mileageIn;
-    if (factor === 'mileage' && mileageIn !== null) {
-      return { data: this.challenge.build(invite.id, mileageIn) };
-    }
 
     return { data: { factor, options: [] } };
   }

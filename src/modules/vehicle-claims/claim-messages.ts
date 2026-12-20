@@ -4,8 +4,8 @@
  * Fuente de verdad: `docs/specs/vehicle-claim-copy.md` (P-2 aprobado).
  * El mensaje de verificación es ÚNICO a propósito (anti-enumeración: copy
  * spec §0 regla 8 / §1.6; diseño `vehicle-claim-technical-design.md` §6.6):
- * patente ajena, VIN incorrecto, rango incorrecto y factor faltante devuelven
- * exactamente el mismo texto.
+ * patente ajena, VIN incorrecto y factor faltante devuelven exactamente el
+ * mismo texto.
  */
 
 /** 404 para cualquier token que no exista (no distingue formato ni estado). */

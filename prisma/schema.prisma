@@ -748,6 +748,7 @@ model Vehicle {
   versionId       String?               @map("version_id") @db.Uuid
   licensePlate    String                @unique @map("license_plate") @db.VarChar(20)
   vin             String?               @unique @db.VarChar(100)
+  vinLast6        String?               @map("vin_last_6") @db.VarChar(6)
   engineNumber    String?               @unique @map("engine_number")
   manufactureYear Int?                  @map("manufacture_year")
   modelYear       Int?                  @map("model_year")

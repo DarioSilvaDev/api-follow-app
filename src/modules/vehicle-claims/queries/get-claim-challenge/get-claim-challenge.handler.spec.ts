@@ -7,7 +7,7 @@ import { ClaimChallengeService } from '../../services/claim-challenge.service';
 import { ClaimInviteSnapshot } from '../../services/claim-state.service';
 import { GetClaimChallengeHandler } from './get-claim-challenge.handler';
 
-describe('GetClaimChallengeHandler — plate-gated + F-2/F-3', () => {
+describe('GetClaimChallengeHandler — plate-gated + F-2', () => {
   let handler: GetClaimChallengeHandler;
   let state: {
     loadByToken: jest.Mock;
@@ -38,9 +38,9 @@ describe('GetClaimChallengeHandler — plate-gated + F-2/F-3', () => {
         id: 'vehicle-1',
         licensePlate: 'AB123CD',
         vin: '8AJHA9CD0P1234567',
+        vinLast6: null,
         deletedAt: null,
       },
-      mileageIn: 45_123,
       ...overrides,
     };
   }
@@ -102,27 +102,29 @@ describe('GetClaimChallengeHandler — plate-gated + F-2/F-3', () => {
     expect(result).toEqual({ data: { factor: 'vin', options: [] } });
   });
 
-  it('sin VIN el factor es mileage con 4-6 rangos + "No lo sé" (F-3)', async () => {
+  it('con vinLast6 guardado el factor es vin aunque no haya VIN completo', async () => {
+    state.loadByToken.mockResolvedValue(
+      invite({
+        vehicle: {
+          ...invite().vehicle,
+          vin: null,
+          vinLast6: '234567',
+        },
+      }),
+    );
+
+    const result = await handler.execute('token', 'AB123CD');
+
+    expect(result).toEqual({ data: { factor: 'vin', options: [] } });
+  });
+
+  it('sin VIN el factor es manual_review sin opciones', async () => {
     state.loadByToken.mockResolvedValue(
       invite({ vehicle: { ...invite().vehicle, vin: null } }),
     );
+
     const result = await handler.execute('token', 'AB123CD');
 
-    expect(result.data.factor).toBe('mileage');
-    const ranges = result.data.options.filter((o) => o.id !== 'unknown');
-    expect(ranges.length).toBeGreaterThanOrEqual(4);
-    expect(ranges.length).toBeLessThanOrEqual(6);
-    expect(result.data.options.at(-1)?.label).toBe('No lo sé');
-  });
-
-  it('sin VIN y sin odómetro el factor es manual_review', async () => {
-    state.loadByToken.mockResolvedValue(
-      invite({
-        vehicle: { ...invite().vehicle, vin: null },
-        mileageIn: null,
-      }),
-    );
-    const result = await handler.execute('token', 'AB123CD');
     expect(result).toEqual({ data: { factor: 'manual_review', options: [] } });
   });
 });

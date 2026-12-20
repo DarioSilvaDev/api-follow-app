@@ -59,10 +59,9 @@ export interface ClaimInviteSnapshot {
     id: string;
     licensePlate: string;
     vin: string | null;
+    vinLast6: string | null;
     deletedAt: Date | null;
   };
-  /** Odómetro de la última atención con lectura (fuente del multiple choice). */
-  mileageIn: number | null;
 }
 
 export interface ClaimFailureMeta {
@@ -97,7 +96,7 @@ export class ClaimStateService {
 
   /**
    * Busca por `sha256(token)` (nunca por token crudo), aplica expiración lazy
-   * y devuelve un snapshot con el vehículo y el último odómetro conocido.
+   * y devuelve un snapshot con el vehículo.
    */
   async loadByToken(token: string): Promise<ClaimInviteSnapshot | null> {
     const tokenHash = this.tokenService.hashToken(token);
@@ -123,13 +122,8 @@ export class ClaimStateService {
             id: true,
             licensePlate: true,
             vin: true,
+            vinLast6: true,
             deletedAt: true,
-            careEpisodes: {
-              where: { mileageIn: { not: null } },
-              orderBy: { createdAt: 'desc' },
-              take: 1,
-              select: { mileageIn: true },
-            },
           },
         },
       },
@@ -156,9 +150,9 @@ export class ClaimStateService {
         id: raw.vehicle.id,
         licensePlate: raw.vehicle.licensePlate,
         vin: raw.vehicle.vin,
+        vinLast6: raw.vehicle.vinLast6,
         deletedAt: raw.vehicle.deletedAt,
       },
-      mileageIn: raw.vehicle.careEpisodes[0]?.mileageIn ?? null,
     };
 
     return this.refresh(snapshot);

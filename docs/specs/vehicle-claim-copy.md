@@ -16,7 +16,7 @@
 5. **Un solo CTA primario** por pantalla, a ancho completo. Las secundarias van en `outline` o `ghost`.
 6. **Nunca el mensaje crudo del backend.** Todo error se mapea a copy de UI.
 7. **Nunca revelar datos del vehículo antes de verificar.** Ni patente, ni marca, ni taller, ni kilometraje, ni nombre del titular. El título y el subtítulo son **estáticos**.
-8. **Anti-enumeración:** un único mensaje para cualquier fallo de verificación (patente inexistente, patente ajena, VIN mal, rango mal, factor faltante).
+8. **Anti-enumeración:** un único mensaje para cualquier fallo de verificación (patente inexistente, patente ajena, VIN mal, factor faltante).
 9. **Asuntos de mail:** terminan en `" - Autentia"`. La patente puede figurar en el asunto de los mails transaccionales de reclamo (§3.2–§3.4), que se envían sólo después de un intento o de un reclamo. Nunca se usa en pantallas públicas previas a la verificación.
 10. **El mail nunca lleva el link de reclamo.** El link viaja por WhatsApp manual o QR en mostrador (F-11 abierta: si se aprueba, excepción sólo para el dueño con cuenta).
 
@@ -84,15 +84,15 @@
 
 ### 1.4 Paso 2a — Verificación por VIN
 
-Se muestra **sólo** si el vehículo tiene VIN registrado. El frontend no sabe de antemano cuál de los dos factores toca: la respuesta del `challenge` lo determina.
+Se muestra **sólo** si el `challenge` responde `factor: "vin"` (el vehículo tiene VIN registrado). Si responde `manual_review`, se muestra directamente el estado de revisión manual (§1.10), sin pedir datos.
 
 | Elemento | Copy |
 |---|---|
 | Título | `Verificá el vehículo` |
 | Subtítulo | `Necesitamos un dato que sólo figure en tus documentos.` |
-| Label | `Últimos 4 del VIN` |
-| Placeholder | `Ej. 1234` |
-| Helper | `El VIN está en la cédula verde y en el parabrisas. Ingresá los últimos 4 caracteres.` |
+| Label | `Últimos 6 del VIN` |
+| Placeholder | `Ej. 123456` |
+| Helper | `El VIN está en la cédula verde y en el parabrisas. Ingresá los últimos 6 caracteres.` |
 | CTA | `Verificar` |
 | CTA en vuelo | `Verificando…` |
 | Link secundario | `Volver` |
@@ -101,33 +101,14 @@ Se muestra **sólo** si el vehículo tiene VIN registrado. El frontend no sabe d
 
 | Caso | Copy |
 |---|---|
-| Vacío | `Ingresá los últimos 4 caracteres del VIN.` |
-| No son 4 | `El VIN tiene que tener 4 caracteres.` |
+| Vacío | `Ingresá los últimos 6 caracteres del VIN.` |
+| No son 6 | `El VIN tiene que tener 6 caracteres.` |
 
 ---
 
-### 1.5 Paso 2b — Multiple choice de kilometraje
+### 1.5 Paso 2b — Retirado en MVP
 
-Se muestra **sólo** si el vehículo **no** tiene VIN y hay odómetro de la última atención.
-
-| Elemento | Copy |
-|---|---|
-| Título | `¿Cuántos kilómetros tenía el vehículo?` |
-| Subtítulo | `Elegí el rango que más se acerque al kilometraje que figuraba cuando lo llevaste al taller.` |
-| `aria-label` del grupo | `Rangos de kilometraje` |
-| Opción "no sé" | `No lo sé` |
-| Helper bajo el grupo | `Si no estás seguro, elegí "No lo sé". Un especialista va a revisar tu reclamo.` |
-| CTA | `Verificar` |
-| CTA en vuelo | `Verificando…` |
-| Link secundario | `Volver` |
-
-**Validación:**
-
-| Caso | Copy |
-|---|---|
-| Sin selección | `Elegí un rango o la opción "No lo sé".` |
-
-**Nota de UI (no copy):** no existe componente de radio en el frontend. Se resuelve con botones seleccionables (`Button` con `variant` alternada + `aria-pressed`), no con un `<select>`, para que las opciones se lean enteras.
+Ya no existe el multiple choice de kilometraje: el segundo factor es sólo los últimos 6 del VIN. Si el vehículo no tiene VIN registrado, el `challenge` responde `manual_review` y la página pasa directo al estado de revisión manual (§1.10), sin pedir ningún dato adicional.
 
 ---
 
@@ -550,10 +531,8 @@ Cinco variantes. Todas van a `Workshop.email`; si no existe, **no se envía** (s
 | Errores | `role="alert"` + `aria-live="assertive"` |
 | Carga | `role="status"` + `aria-live="polite"` |
 | Botón en vuelo | `aria-busy="true"` y texto con `…` |
-| Grupo de rangos | `role="radiogroup"` con `aria-label="Rangos de kilometraje"` |
-| Opción seleccionada | `aria-checked="true"` |
 | Campo patente | `autoComplete="off"`, `inputMode="text"`, `maxLength={10}` |
-| Campo VIN | `inputMode="numeric"`, `maxLength={4}` |
+| Campo VIN | `inputMode="text"`, `maxLength={6}` |
 | Foco al error | mover el foco al primer campo con error |
 | Link de la marca | `aria-label="Ir al inicio de Autentia"` |
 

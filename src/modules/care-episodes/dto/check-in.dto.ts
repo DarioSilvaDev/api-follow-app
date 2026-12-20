@@ -14,7 +14,10 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
-import { VIN_REGEX } from '../../../common/validation/vin';
+import {
+  normalizeVinLast6,
+  VIN_LAST6_REGEX,
+} from '../../../common/validation/vin';
 
 /** Máximo de tipos de atención por episodio (D-174 / §7.3.4). */
 export const MAX_CHECK_IN_SERVICE_TYPES = 3;
@@ -161,6 +164,21 @@ export class CheckInDto {
   })
   licensePlate!: string;
 
+  /**
+   * Últimos 6 del VIN/chasis (obligatorio). El taller nunca carga el VIN
+   * completo: 6 caracteres alfanuméricos sin I, O ni Q. Se guarda normalizado
+   * (mayúsculas, sin espacios ni guiones) en `Vehicle.vinLast6`.
+   */
+  @Transform(({ value }) =>
+    typeof value === 'string' ? normalizeVinLast6(value) : value,
+  )
+  @IsString()
+  @Matches(VIN_LAST6_REGEX, {
+    message:
+      'Los últimos 6 del VIN/chasis deben ser 6 caracteres alfanuméricos, sin I, O ni Q',
+  })
+  vinLast6!: string;
+
   // ── Datos del vehículo (sólo si se crea) ──
 
   @IsOptional()
@@ -184,16 +202,6 @@ export class CheckInDto {
   @IsOptional()
   @IsUUID()
   versionId?: string;
-
-  @IsOptional()
-  @Transform(({ value }) =>
-    typeof value === 'string' ? value.trim().toUpperCase() : value,
-  )
-  @IsString()
-  @Matches(VIN_REGEX, {
-    message: 'VIN debe tener 17 caracteres alfanuméricos (sin I, O, Q)',
-  })
-  vin?: string;
 
   // ── Atención ──
 

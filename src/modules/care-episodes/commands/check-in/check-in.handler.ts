@@ -15,6 +15,10 @@ import type {
 import { v4 as uuid } from 'uuid';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { NotFoundException } from '../../../../common/exceptions/not-found.exception';
+import {
+  effectiveVinLast6,
+  normalizeVinLast6,
+} from '../../../../common/validation/vin';
 import { buildE164, maskPhone } from '../../../../common/phone/phone.util';
 import { StorageR2Service } from '../../../../common/storage/storage-r2.service';
 import { envs } from '../../../../config/envs';
@@ -75,7 +79,8 @@ export interface CheckInResult {
  *   tablero es obligatoria (D-163).
  * - Placa existente → se reutiliza (nunca 409 por placa). Placa de un vehículo
  *   soft-deleted → 409 explícito, no se resucita.
- * - VIN ajeno o distinto del registrado → 409.
+ * - Los últimos 6 del VIN son obligatorios y deben coincidir con el sufijo
+ *   registrado (guardado o derivado del VIN completo) → si no, 409.
  * - Carrera de dos check-ins con la misma placa nueva: se captura el P2002 de
  *   `license_plate`, se re-lee el vehículo y se continúa con el episodio.
  *
@@ -328,9 +333,7 @@ export class CheckInHandler {
           ),
         );
       }
-      if (target.includes('vin')) {
-        throw new ConflictException('VIN ya registrado en otro vehículo');
-      }
+      // `vinLast6` no es único: no puede producir un P2002 en este flujo.
       throw error;
     }
   }
@@ -467,19 +470,20 @@ export class CheckInHandler {
     existingVehicleId?: string,
   ): Promise<CheckInData> {
     const { dto, workshopId, memberId } = command;
-    const vin = dto.vin?.trim().toUpperCase() || null;
+    const vinLast6 = normalizeVinLast6(dto.vinLast6);
 
     let vehicleCreated = false;
     let vehicle: {
       id: string;
       vin: string | null;
+      vinLast6: string | null;
       deletedAt: Date | null;
     };
 
     if (existingVehicleId) {
       const found = await tx.vehicle.findUnique({
         where: { id: existingVehicleId },
-        select: { id: true, vin: true, deletedAt: true },
+        select: { id: true, vin: true, vinLast6: true, deletedAt: true },
       });
       if (!found) {
         throw new ConflictException(
@@ -490,7 +494,7 @@ export class CheckInHandler {
     } else {
       const found = await tx.vehicle.findUnique({
         where: { licensePlate },
-        select: { id: true, vin: true, deletedAt: true },
+        select: { id: true, vin: true, vinLast6: true, deletedAt: true },
       });
 
       if (found) {
@@ -499,12 +503,12 @@ export class CheckInHandler {
         vehicle = await tx.vehicle.create({
           data: {
             licensePlate,
-            vin,
+            vinLast6,
             versionId: prepared.versionId,
             brandName: prepared.brandName,
             modelName: prepared.modelName,
           },
-          select: { id: true, vin: true, deletedAt: true },
+          select: { id: true, vin: true, vinLast6: true, deletedAt: true },
         });
         vehicleCreated = true;
       }
@@ -517,9 +521,21 @@ export class CheckInHandler {
       );
     }
 
-    // El VIN del vehículo existente es inmutable desde el check-in.
-    if (vin && vehicle.vin && vehicle.vin !== vin) {
-      throw new ConflictException('VIN no coincide con el vehículo registrado');
+    // El sufijo del VIN registrado es inmutable desde el check-in. Misma
+    // precedencia que el reclamo: `vinLast6` o, en datos legacy, `vin.slice(-6)`.
+    const registeredVinLast6 = effectiveVinLast6(vehicle.vinLast6, vehicle.vin);
+    if (registeredVinLast6 !== null && registeredVinLast6 !== vinLast6) {
+      throw new ConflictException(
+        'Los últimos 6 del VIN no coinciden con el vehículo registrado',
+      );
+    }
+    // Primera carga del sufijo en un vehículo ya existente.
+    if (registeredVinLast6 === null) {
+      await tx.vehicle.update({
+        where: { id: vehicle.id },
+        data: { vinLast6 },
+      });
+      vehicle.vinLast6 = vinLast6;
     }
 
     const unreadable = dto.mileageInUnreadable === true;

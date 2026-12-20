@@ -32,9 +32,9 @@ describe('GetPublicClaimHandler — AC-3 / T2', () => {
         id: 'vehicle-1',
         licensePlate: 'AB123CD',
         vin: '8AJHA9CD0P1234567',
+        vinLast6: null,
         deletedAt: null,
       },
-      mileageIn: 45_000,
       ...overrides,
     };
   }

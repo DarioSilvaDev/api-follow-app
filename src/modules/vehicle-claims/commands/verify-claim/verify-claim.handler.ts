@@ -25,17 +25,19 @@ import {
   CLAIM_TICKET_TTL_SECONDS,
   ClaimTokenService,
 } from '../../services/claim-token.service';
-import { normalizeLicensePlate, normalizeVin } from '../../utils/claim-input';
+import {
+  effectiveVinLast6,
+  normalizeVinLast6,
+} from '../../../../common/validation/vin';
+import { normalizeLicensePlate } from '../../utils/claim-input';
 import { VerifyClaimCommand } from './verify-claim.command';
 
 /**
  * VerifyClaimHandler — T3/T4/T5/T6/T19 del reclamo público.
  *
- * Precedencia de factores (F-2/F-3):
- * - con VIN registrado sólo cuentan los últimos 4 del VIN (`mileageRangeId` se
- *   ignora por completo);
- * - sin VIN y con `mileageIn` en la última atención → multiple choice;
- * - sin ninguno de los dos → `manual_review` (nunca `verified`).
+ * Factor (F-2):
+ * - con VIN registrado sólo cuentan los últimos 6 del VIN;
+ * - sin VIN → `manual_review` (nunca `verified`).
  *
  * Todos los fallos de comparación devuelven el MISMO 400 (anti-enumeración,
  * §6.6). El `verify` exitoso NO consume el single-use: `usedAt` sólo se setea
@@ -67,8 +69,7 @@ export class VerifyClaimHandler {
       normalizeLicensePlate(dto.licensePlate) ===
       normalizeLicensePlate(invite.vehicle.licensePlate);
     const factor = this.challenge.resolveFactor(
-      invite.vehicle.vin,
-      invite.mileageIn,
+      effectiveVinLast6(invite.vehicle.vinLast6, invite.vehicle.vin),
     );
 
     let outcome: 'verified' | 'manual_review' | 'invalid' = 'invalid';
@@ -151,8 +152,7 @@ export class VerifyClaimHandler {
 
   /**
    * Aplica el factor ya resuelto. Devuelve `manual_review` sólo cuando la
-   * patente coincide y no hay ningún dato verificable (o el usuario eligió
-   * "No lo sé"), sin gastar un intento.
+   * patente coincide y no hay ningún dato verificable, sin gastar un intento.
    */
   private evaluateFactor(
     invite: ClaimInviteSnapshot,
@@ -160,23 +160,18 @@ export class VerifyClaimHandler {
     dto: VerifyClaimCommand['dto'],
   ): 'verified' | 'manual_review' | 'invalid' {
     if (factor === 'vin') {
-      if (!dto.vinLast4) return 'invalid';
-      const expected = normalizeVin(invite.vehicle.vin ?? '').slice(-4);
-      return normalizeVin(dto.vinLast4) === expected ? 'verified' : 'invalid';
-    }
-
-    if (factor === 'mileage') {
-      if (!dto.mileageRangeId) return 'invalid';
-      const result = this.challenge.verifyRange(
-        invite.id,
-        invite.mileageIn as number,
-        dto.mileageRangeId,
+      if (!dto.vinLast6) return 'invalid';
+      const expected = effectiveVinLast6(
+        invite.vehicle.vinLast6,
+        invite.vehicle.vin,
       );
-      if (result === 'manual_review') return 'manual_review';
-      return result === 'valid' ? 'verified' : 'invalid';
+      if (expected === null) return 'invalid';
+      return normalizeVinLast6(dto.vinLast6) === expected
+        ? 'verified'
+        : 'invalid';
     }
 
-    // Sin VIN y sin odómetro: la patente sola nunca alcanza (D-VC-2/AC-25).
+    // Sin VIN: la patente sola nunca alcanza (D-VC-2/AC-25).
     return 'manual_review';
   }
 }

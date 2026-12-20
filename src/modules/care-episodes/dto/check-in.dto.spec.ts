@@ -27,8 +27,28 @@ describe('CheckInDto — ruta dual JSON/multipart (D-163)', () => {
 
   const base = {
     licensePlate: 'ABC123',
+    vinLast6: '123456',
     branchId,
   };
+
+  it('multipart: vinLast6 se normaliza (mayúsculas, sin espacios ni guiones)', async () => {
+    const dto = (await transform({
+      ...base,
+      vinLast6: ' 12-3 456 ',
+      mileageIn: '1000',
+    })) as CheckInDto;
+
+    expect(dto.vinLast6).toBe('123456');
+  });
+
+  it.each(['12345', '1234567', '123I56', '123O56', '123Q56'])(
+    'vinLast6 inválido (%p) responde 400',
+    async (vinLast6) => {
+      await expect(
+        transform({ ...base, vinLast6, mileageIn: '1000' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    },
+  );
 
   it('JSON: conserva number y boolean del contrato histórico', async () => {
     const dto = (await transform({

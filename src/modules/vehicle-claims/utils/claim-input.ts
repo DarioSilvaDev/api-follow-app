@@ -9,7 +9,7 @@ export function normalizeLicensePlate(value: string): string {
   return value.trim().toUpperCase();
 }
 
-/** Normaliza el VIN (o sus últimos 4) antes de comparar. */
+/** Normaliza el VIN (o sus últimos 6) antes de comparar. */
 export function normalizeVin(value: string): string {
   return value.trim().toUpperCase();
 }

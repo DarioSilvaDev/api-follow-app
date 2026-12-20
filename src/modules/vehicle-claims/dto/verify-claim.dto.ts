@@ -1,20 +1,16 @@
 import { Transform } from 'class-transformer';
-import {
-  IsOptional,
-  IsString,
-  Length,
-  Matches,
-  MaxLength,
-} from 'class-validator';
+import { IsOptional, IsString, Length, Matches } from 'class-validator';
+import { normalizeVinLast6 } from '../../../common/validation/vin';
 
 /**
  * Body de `POST /api/vehicle-claims/public/:token/verify`.
  *
  * El backend decide el factor aplicable (F-2): con VIN registrado sólo cuenta
- * `vinLast4` y `mileageRangeId` se ignora; sin VIN se usa `mileageRangeId`.
- * Los campos del factor son opcionales a propósito: su ausencia se resuelve
- * con el mensaje único de verificación (anti-enumeración), no con un error de
- * validación distinto.
+ * `vinLast6`; sin VIN deriva a revisión manual.
+ * `vinLast6` es opcional a propósito: su ausencia se resuelve con el mensaje
+ * único de verificación (anti-enumeración), no con un error de validación
+ * distinto. Por eso sólo valida longitud: I/O/Q o un valor incorrecto caen en
+ * el mismo 400 genérico.
  */
 export class VerifyClaimDto {
   @Transform(({ value }) =>
@@ -25,16 +21,10 @@ export class VerifyClaimDto {
   licensePlate!: string;
 
   @Transform(({ value }) =>
-    typeof value === 'string' ? value.trim().toUpperCase() : value,
+    typeof value === 'string' ? normalizeVinLast6(value) : value,
   )
   @IsOptional()
   @IsString()
-  @Length(4, 4)
-  vinLast4?: string;
-
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
-  @IsOptional()
-  @IsString()
-  @MaxLength(20)
-  mileageRangeId?: string;
+  @Length(6, 6)
+  vinLast6?: string;
 }

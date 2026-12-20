@@ -53,9 +53,9 @@ describe('ClaimStateService — T2/T4/T15/T16/T19/T20', () => {
         id: 'vehicle-1',
         licensePlate: 'AB123CD',
         vin: null,
+        vinLast6: null,
         deletedAt: null,
       },
-      mileageIn: 45_000,
       ...overrides,
     };
   }
@@ -80,8 +80,8 @@ describe('ClaimStateService — T2/T4/T15/T16/T19/T20', () => {
         id: 'vehicle-1',
         licensePlate: 'AB123CD',
         vin: null,
+        vinLast6: '123456',
         deletedAt: null,
-        careEpisodes: [{ mileageIn: 45_000 }],
       },
       ...overrides,
     };
@@ -131,8 +131,8 @@ describe('ClaimStateService — T2/T4/T15/T16/T19/T20', () => {
       expect(prisma.vehicleClaimInvite.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({ where: { tokenHash: 'hash' } }),
       );
-      expect(result?.mileageIn).toBe(45_000);
       expect(result?.vehicle.licensePlate).toBe('AB123CD');
+      expect(result?.vehicle.vinLast6).toBe('123456');
     });
 
     it('aplica expiración lazy (T15) y devuelve expired', async () => {
@@ -174,8 +174,8 @@ describe('ClaimStateService — T2/T4/T15/T16/T19/T20', () => {
             id: 'vehicle-1',
             licensePlate: 'AB123CD',
             vin: null,
+            vinLast6: null,
             deletedAt: new Date(now.getTime() - 1000),
-            careEpisodes: [],
           },
         }),
       );
@@ -209,8 +209,8 @@ describe('ClaimStateService — T2/T4/T15/T16/T19/T20', () => {
             id: 'vehicle-1',
             licensePlate: 'AB123CD',
             vin: null,
+            vinLast6: null,
             deletedAt: new Date(now.getTime() - 1000),
-            careEpisodes: [],
           },
         }),
       );
@@ -235,8 +235,8 @@ describe('ClaimStateService — T2/T4/T15/T16/T19/T20', () => {
             id: 'vehicle-1',
             licensePlate: 'AB123CD',
             vin: null,
+            vinLast6: null,
             deletedAt: new Date(now.getTime() - 1000),
-            careEpisodes: [],
           },
         }),
       );

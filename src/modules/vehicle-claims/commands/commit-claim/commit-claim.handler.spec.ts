@@ -74,9 +74,9 @@ describe('CommitClaimHandler — T7/T8/T9/T10/T20', () => {
         id: vehicleId,
         licensePlate: 'AB123CD',
         vin: '8AJHA9CD0P1234567',
+        vinLast6: null,
         deletedAt: null,
       },
-      mileageIn: 45_000,
       ...overrides,
     };
   }
