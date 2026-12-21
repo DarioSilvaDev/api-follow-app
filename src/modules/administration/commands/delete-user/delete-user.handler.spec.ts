@@ -2,6 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DeleteUserHandler } from './delete-user.handler';
 import { DeleteUserCommand } from './delete-user.command';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 
 /**
  * Administration DeleteUserHandler — Fase C / R1 (soft-delete dentro de tx).
@@ -37,6 +38,7 @@ describe('Administration DeleteUserHandler — last owner guard', () => {
       permissionCache as any,
       userSessionCache as any,
       ownerInvariant as any,
+      new SuperAdminService(prisma),
     );
   });
 

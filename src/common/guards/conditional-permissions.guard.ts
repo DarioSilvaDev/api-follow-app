@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PermissionResolver } from '../authorization/permission-resolver.service';
+import { hasSuperAdminRole } from '../authorization/super-admin.service';
 import {
   CONDITIONAL_PERMISSIONS_KEY,
   ConditionalPermissionsMetadata,
@@ -69,7 +70,7 @@ export class ConditionalPermissionsGuard implements CanActivate {
     }
 
     const effective = await this.permissionResolver.resolve(user.id, scope);
-    if (effective.systemRoles.includes('super_admin')) {
+    if (hasSuperAdminRole(effective.systemRoles)) {
       return true;
     }
 

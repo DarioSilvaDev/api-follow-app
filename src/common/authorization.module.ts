@@ -12,6 +12,7 @@ import { DealershipGuard } from './guards/dealership.guard';
 import { DealershipOnlyGuard } from './guards/dealership-only.guard';
 import { ContextModule } from './context/context.module';
 import { VehicleAccessService } from './authorization/vehicle-access.service';
+import { SuperAdminService } from './authorization/super-admin.service';
 
 /**
  * AuthorizationModule — Proporciona infraestructura de autorización.
@@ -48,6 +49,7 @@ import { VehicleAccessService } from './authorization/vehicle-access.service';
     DealershipGuard,
     DealershipOnlyGuard,
     VehicleAccessService,
+    SuperAdminService,
   ],
   exports: [
     PermissionCache,
@@ -63,6 +65,7 @@ import { VehicleAccessService } from './authorization/vehicle-access.service';
     DealershipOnlyGuard,
     ContextModule,
     VehicleAccessService,
+    SuperAdminService,
   ],
 })
 export class AuthorizationModule {}

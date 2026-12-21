@@ -6,6 +6,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { PermissionCache } from '../../../../common/cache/permission-cache';
+import { SUPER_ADMIN_ROLE_TYPE } from '../../../../common/authorization/super-admin.service';
 import { UpdateRolePermissionsCommand } from './update-role-permissions.command';
 import { RolePermissionsUpdatedEvent } from '../../events/role-permissions-updated.event';
 
@@ -24,7 +25,7 @@ export class UpdateRolePermissionsHandler {
 
     if (!role) throw new NotFoundException('SystemRole', command.roleId);
 
-    if (role.type === 'super_admin') {
+    if (role.type === SUPER_ADMIN_ROLE_TYPE) {
       throw new BadRequestException(
         'Cannot modify super_admin permissions. Super admin has full access by default.',
       );

@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { VehicleAccessService } from './vehicle-access.service';
+import { SuperAdminService } from './super-admin.service';
 import { AuthenticatedUser } from '../types/auth.types';
 import { CurrentContext } from '../context/interfaces/current-context.interface';
 
@@ -69,7 +70,10 @@ describe('VehicleAccessService', () => {
       systemRoleAssignment: { findFirst: jest.fn() },
       $queryRawUnsafe: jest.fn(),
     };
-    service = new VehicleAccessService(prismaMock as any);
+    service = new VehicleAccessService(
+      prismaMock as any,
+      new SuperAdminService(prismaMock as any),
+    );
   });
 
   describe('assertVehicleAccess (full mode)', () => {

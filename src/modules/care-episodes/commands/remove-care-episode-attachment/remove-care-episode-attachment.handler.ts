@@ -9,6 +9,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { CareEpisodeAttachmentRemovalReason } from '@prisma/client';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { VehicleAccessService } from '../../../../common/authorization/vehicle-access.service';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 import { NotFoundException } from '../../../../common/exceptions/not-found.exception';
 import { StorageR2Service } from '../../../../common/storage/storage-r2.service';
 import {
@@ -50,6 +51,7 @@ export class RemoveCareEpisodeAttachmentHandler {
     private readonly vehicleAccessService: VehicleAccessService,
     private readonly storage: StorageR2Service,
     private readonly eventEmitter: EventEmitter2,
+    private readonly superAdmin: SuperAdminService,
   ) {}
 
   async execute(command: RemoveCareEpisodeAttachmentCommand): Promise<void> {
@@ -104,7 +106,7 @@ export class RemoveCareEpisodeAttachmentHandler {
     const removedByMemberId = ctx.type === 'WORKSHOP' ? ctx.memberId : null;
 
     // ── GATE 0: super_admin ──
-    if (await this.isSuperAdmin(user.id)) {
+    if (await this.superAdmin.isSuperAdmin(user.id)) {
       const finalReason = removedReason ?? null;
       await this.voidAttachment(
         attachment.id,
@@ -307,18 +309,5 @@ export class RemoveCareEpisodeAttachmentHandler {
         audit: ctx.audit,
       }),
     );
-  }
-
-  private async isSuperAdmin(userId: string): Promise<boolean> {
-    const superAdmin = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-      select: { id: true },
-    });
-    if (!superAdmin) return false;
-    const hasRole = await this.prisma.systemRoleAssignment.findFirst({
-      where: { userId, roleId: superAdmin.id },
-      select: { id: true },
-    });
-    return !!hasRole;
   }
 }

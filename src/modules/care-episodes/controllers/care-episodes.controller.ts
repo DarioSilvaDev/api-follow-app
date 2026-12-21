@@ -29,6 +29,7 @@ import { Permissions } from '../../../common/decorators/permissions.decorator';
 import { ConditionalPermissions } from '../../../common/decorators/conditional-permissions.decorator';
 import { ConditionalPermissionsGuard } from '../../../common/guards/conditional-permissions.guard';
 import { PermissionResolver } from '../../../common/authorization/permission-resolver.service';
+import { hasSuperAdminRole } from '../../../common/authorization/super-admin.service';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { WorkshopOnlyGuard } from '../../../common/guards/workshop-only.guard';
 import type { AuthenticatedUser } from '../../../common/types/auth.types';
@@ -302,7 +303,7 @@ export class CareEpisodesController {
         workshopId: ctx.workshopId,
       });
       canSign =
-        effective.systemRoles.includes('super_admin') ||
+        hasSuperAdminRole(effective.systemRoles) ||
         (effective.permissions.has('care-episode.detail.read') &&
           effective.permissions.has('care-episode.attach'));
     }

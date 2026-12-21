@@ -2,10 +2,14 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { MemberStatus } from '@prisma/client';
 import { NotFoundException } from '../../../../common/exceptions/not-found.exception';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 
 @Injectable()
 export class GetWorkshopHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly superAdmin: SuperAdminService,
+  ) {}
 
   /**
    * Security Review #9 (P1): the public /workshops/:id detail route requires an
@@ -17,7 +21,7 @@ export class GetWorkshopHandler {
   async execute(id: string, userId?: string) {
     if (userId) {
       // Super admin bypasses the membership requirement.
-      if (!(await this.isSuperAdmin(userId))) {
+      if (!(await this.superAdmin.isSuperAdmin(userId))) {
         const member = await this.prisma.workshopMember.findUnique({
           where: { workshopId_userId: { workshopId: id, userId } },
           select: { status: true },
@@ -48,20 +52,5 @@ export class GetWorkshopHandler {
     if (!workshop || workshop.deletedAt)
       throw new NotFoundException('Workshop', id);
     return workshop;
-  }
-
-  private async isSuperAdmin(userId: string): Promise<boolean> {
-    const superAdminRole = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-      select: { id: true },
-    });
-    if (!superAdminRole) return false;
-
-    const assignment = await this.prisma.systemRoleAssignment.findFirst({
-      where: { userId, roleId: superAdminRole.id },
-      select: { id: true },
-    });
-
-    return !!assignment;
   }
 }

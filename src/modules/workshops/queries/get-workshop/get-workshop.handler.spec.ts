@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { MemberStatus } from '@prisma/client';
 import { GetWorkshopHandler } from './get-workshop.handler';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 import { NotFoundException } from '../../../../common/exceptions/not-found.exception';
 
 describe('GetWorkshopHandler — workshop detail visibility (Security Review #9)', () => {
@@ -19,7 +20,10 @@ describe('GetWorkshopHandler — workshop detail visibility (Security Review #9)
       workshopMember: { findUnique: jest.fn() },
       workshop: { findUnique: jest.fn() },
     };
-    handler = new GetWorkshopHandler(prismaMock as any);
+    handler = new GetWorkshopHandler(
+      prismaMock as any,
+      new SuperAdminService(prismaMock as any),
+    );
   });
 
   it('rejects 403 PERMISSION_DENIED when a non-member (non-super) reads a foreign workshop', async () => {

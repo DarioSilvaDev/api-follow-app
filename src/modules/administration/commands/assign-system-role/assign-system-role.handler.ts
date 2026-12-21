@@ -7,6 +7,10 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { PermissionCache } from '../../../../common/cache/permission-cache';
+import {
+  SUPER_ADMIN_ROLE_TYPE,
+  SuperAdminService,
+} from '../../../../common/authorization/super-admin.service';
 import { SystemRoleAssignedEvent } from '../../events/system-role-assigned.event';
 import { AssignSystemRoleCommand } from './assign-system-role.command';
 import type { AuthenticatedUser } from '../../../../common/types/auth.types';
@@ -17,6 +21,7 @@ export class AssignSystemRoleHandler {
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionCache: PermissionCache,
+    private readonly superAdmin: SuperAdminService,
   ) {}
 
   async execute(
@@ -28,8 +33,8 @@ export class AssignSystemRoleHandler {
     });
     if (!role) throw new NotFoundException('SystemRole', command.roleId);
 
-    if (role.type === 'super_admin') {
-      const isSuperAdmin = await this.isSuperAdmin(currentUser.id);
+    if (role.type === SUPER_ADMIN_ROLE_TYPE) {
+      const isSuperAdmin = await this.superAdmin.isSuperAdmin(currentUser.id);
       if (!isSuperAdmin) {
         throw new ForbiddenException(
           'Only super admins can assign the super_admin role',
@@ -66,17 +71,5 @@ export class AssignSystemRoleHandler {
     this.permissionCache.invalidateUser(command.userId);
 
     return assignment;
-  }
-
-  private async isSuperAdmin(userId: string): Promise<boolean> {
-    const role = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-    });
-    if (!role) return false;
-
-    const assignment = await this.prisma.systemRoleAssignment.findUnique({
-      where: { userId_roleId: { userId, roleId: role.id } },
-    });
-    return !!assignment;
   }
 }

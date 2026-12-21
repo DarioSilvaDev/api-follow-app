@@ -13,6 +13,7 @@ import { VehicleAccessService } from '../../../../common/authorization/vehicle-a
 import type { CurrentContext } from '../../../../common/context/interfaces/current-context.interface';
 import type { AuthenticatedUser } from '../../../../common/types/auth.types';
 import { RemoveCareEpisodeAttachmentHandler } from './remove-care-episode-attachment.handler';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 import { RemoveCareEpisodeAttachmentCommand } from './remove-care-episode-attachment.command';
 import { CareEpisodeAttachmentRemovedEvent } from '../../events/care-episode-attachment-removed.event';
 
@@ -125,6 +126,7 @@ describe('RemoveCareEpisodeAttachmentHandler — S5 audited void', () => {
       accessMock as unknown as VehicleAccessService,
       storageMock as any,
       eventEmitterMock as unknown as EventEmitter2,
+      new SuperAdminService(prismaMock as any),
     );
     // Default: usuario NO super_admin.
     prismaMock.systemRole.findUnique.mockResolvedValue(null);

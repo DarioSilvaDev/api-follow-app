@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { MemberStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../../../../common/constants';
 
 /**
@@ -18,7 +19,10 @@ interface ListDealershipsQuery {
 
 @Injectable()
 export class ListDealershipsHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly superAdmin: SuperAdminService,
+  ) {}
 
   async execute(query: ListDealershipsQuery) {
     const page = Math.max(1, query.page ?? 1);
@@ -30,7 +34,7 @@ export class ListDealershipsHandler {
 
     let superAdmin = false;
     if (query.userId) {
-      superAdmin = await this.isSuperAdmin(query.userId);
+      superAdmin = await this.superAdmin.isSuperAdmin(query.userId);
       if (!superAdmin) {
         const member = await this.prisma.dealershipMember.findFirst({
           where: { userId: query.userId, status: MemberStatus.active },
@@ -73,20 +77,5 @@ export class ListDealershipsHandler {
       data: dealerships,
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
-  }
-
-  private async isSuperAdmin(userId: string): Promise<boolean> {
-    const superAdminRole = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-      select: { id: true },
-    });
-    if (!superAdminRole) return false;
-
-    const assignment = await this.prisma.systemRoleAssignment.findFirst({
-      where: { userId, roleId: superAdminRole.id },
-      select: { id: true },
-    });
-
-    return !!assignment;
   }
 }

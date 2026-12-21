@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { CLAIM_NOT_FOUND_MESSAGE } from '../../claim-messages';
 import { GetClaimHandler } from './get-claim.handler';
+import { PermissionResolver } from '../../../../common/authorization/permission-resolver.service';
 
 describe('GetClaimHandler — detalle del panel', () => {
   let handler: GetClaimHandler;
@@ -85,6 +86,7 @@ describe('GetClaimHandler — detalle del panel', () => {
       prisma as never,
       qr as never,
       permissionCache as never,
+      new PermissionResolver(prisma as never, permissionCache as never),
     );
   });
 
@@ -120,6 +122,8 @@ describe('GetClaimHandler — detalle del panel', () => {
     expect(result.data.attempts).toHaveLength(1);
     expect(result.data).not.toHaveProperty('token');
     expect(result.data).not.toHaveProperty('link');
+    // P1-03: la clave de caché sale de PermissionResolver.cacheKey (un solo lugar).
+    expect(permissionCache.get).toHaveBeenCalledWith(`${userId}:${workshopId}`);
   });
 
   it('manual_review sin vehicle-claim.review → claimant null', async () => {

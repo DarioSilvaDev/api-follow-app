@@ -25,6 +25,7 @@ import type { CurrentContext } from '../../../common/context/interfaces/current-
 import { PrismaService } from '../../../common/database/prisma.service';
 import { VehicleAccessService } from '../../../common/authorization/vehicle-access.service';
 import { PermissionResolver } from '../../../common/authorization/permission-resolver.service';
+import { hasSuperAdminRole } from '../../../common/authorization/super-admin.service';
 import { AppointmentStatus, WorkOrderStatus } from '@prisma/client';
 import {
   CreateAppointmentDto,
@@ -196,7 +197,7 @@ export class MaintenanceController {
       case 'PLATFORM': {
         const effective = await this.permissionResolver.resolve(user.id, {});
         const isPlatformAdmin =
-          effective.systemRoles.includes('super_admin') ||
+          hasSuperAdminRole(effective.systemRoles) ||
           effective.permissions.has('admin.maintenance.list');
         if (!isPlatformAdmin) {
           // `admin.dashboard` NO alcanza para leer mantenimiento cross-tenant.

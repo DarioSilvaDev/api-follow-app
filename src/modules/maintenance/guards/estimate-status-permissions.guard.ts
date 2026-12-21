@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { EstimateStatus } from '@prisma/client';
 import { PermissionResolver } from '../../../common/authorization/permission-resolver.service';
+import { hasSuperAdminRole } from '../../../common/authorization/super-admin.service';
 import { CurrentContext } from '../../../common/context/interfaces/current-context.interface';
 import { PrismaService } from '../../../common/database/prisma.service';
 import { NotFoundException } from '../../../common/exceptions/not-found.exception';
@@ -90,7 +91,7 @@ export class EstimateStatusPermissionsGuard implements CanActivate {
     const effective = await this.permissionResolver.resolve(user.id, {
       workshopId: ctx.workshopId,
     });
-    if (effective.systemRoles.includes('super_admin')) {
+    if (hasSuperAdminRole(effective.systemRoles)) {
       return true;
     }
     if (!effective.permissions.has(required)) {

@@ -3,6 +3,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { UserStatus } from '@prisma/client';
 import { UpdateUserStatusHandler } from './update-user-status.handler';
 import { UpdateUserStatusCommand } from './update-user-status.command';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 
 /**
  * Administration UpdateUserStatusHandler — Fase C / R1.
@@ -39,6 +40,7 @@ describe('Administration UpdateUserStatusHandler — last owner guard', () => {
       permissionCache as any,
       userSessionCache as any,
       ownerInvariant as any,
+      new SuperAdminService(prisma),
     );
   });
 

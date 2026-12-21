@@ -4,6 +4,25 @@ import { resolveVehicleDisplayName } from '../../../common/vehicles/vehicle-disp
 import { WorkshopDashboardResponseDto } from '../dto/workshop-response.dto';
 import { getWorkshopDayRange } from '../utils/timezone';
 
+/**
+ * P1-03 (F-13) — el dashboard de taller es una capacidad de gestión.
+ *
+ * Antes se decidía por `role.code` ('owner' | 'admin'), un nombre mutable que
+ * dejaba afuera roles custom con permisos equivalentes. Ahora se exige al menos
+ * un permiso de gestión del taller. Los roles de sistema conservan el
+ * comportamiento: `owner` los tiene todos; `mechanic`/`employee`, ninguno.
+ */
+const WORKSHOP_DASHBOARD_MANAGEMENT_PERMISSIONS = [
+  'workshop.update',
+  'workshop.branch.create',
+  'workshop.branch.update',
+  'workshop.hours.set',
+  'workshop.roles.update',
+  'member.invite',
+  'member.role.update',
+  'member.remove',
+] as const;
+
 @Injectable()
 export class WorkshopStatsHandler {
   constructor(private readonly prisma: PrismaService) {}
@@ -14,14 +33,24 @@ export class WorkshopStatsHandler {
   ): Promise<WorkshopDashboardResponseDto> {
     const member = await this.prisma.workshopMember.findUnique({
       where: { workshopId_userId: { workshopId, userId } },
-      include: { role: true },
+      include: {
+        role: {
+          include: { permissions: { include: { permission: true } } },
+        },
+      },
     });
 
     if (!member || member.status !== 'active') {
       throw new ForbiddenException('Not an active member of this workshop');
     }
 
-    if (!['owner', 'admin'].includes(member.role.code)) {
+    const canManageWorkshop =
+      WORKSHOP_DASHBOARD_MANAGEMENT_PERMISSIONS.some((code) =>
+        member.role.permissions.some(
+          (rolePermission) => rolePermission.permission.code === code,
+        ),
+      );
+    if (!canManageWorkshop) {
       throw new ForbiddenException(
         'Insufficient permissions for workshop dashboard',
       );

@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { MemberStatus } from '@prisma/client';
 import { ListWorkshopsHandler } from './list-workshops.handler';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 
 describe('ListWorkshopsHandler — workshop visibility (Security Review #9)', () => {
   let handler: ListWorkshopsHandler;
@@ -18,7 +19,10 @@ describe('ListWorkshopsHandler — workshop visibility (Security Review #9)', ()
       workshopMember: { findFirst: jest.fn() },
       workshop: { findMany: jest.fn(), count: jest.fn() },
     };
-    handler = new ListWorkshopsHandler(prismaMock as any);
+    handler = new ListWorkshopsHandler(
+      prismaMock as any,
+      new SuperAdminService(prismaMock as any),
+    );
   });
 
   it('rejects 403 PERMISSION_DENIED when a non-member (non-super) lists workshops', async () => {

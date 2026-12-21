@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { WorkshopOwnerInvariant } from '../../../../common/authorization/workshop-owner-invariant.service';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { PermissionCache } from '../../../../common/cache/permission-cache';
 import { UserSessionCache } from '../../../../common/cache/user-session-cache';
@@ -21,6 +22,7 @@ export class UpdateUserStatusHandler {
     private readonly permissionCache: PermissionCache,
     private readonly userSessionCache: UserSessionCache,
     private readonly ownerInvariant: WorkshopOwnerInvariant,
+    private readonly superAdmin: SuperAdminService,
   ) {}
 
   async execute(
@@ -36,7 +38,9 @@ export class UpdateUserStatusHandler {
     });
     if (!user) throw new NotFoundException('User', command.userId);
 
-    const isTargetSuperAdmin = await this.isSuperAdmin(command.userId);
+    const isTargetSuperAdmin = await this.superAdmin.isSuperAdmin(
+      command.userId,
+    );
     if (isTargetSuperAdmin) {
       throw new ForbiddenException('Cannot change status of a super admin');
     }
@@ -65,19 +69,5 @@ export class UpdateUserStatusHandler {
     // El status viaja en la validación de sesión: sin esto una cuenta
     // suspendida seguiría pasando JwtStrategy hasta que venza el TTL.
     this.userSessionCache.invalidate(command.userId);
-  }
-
-  private async isSuperAdmin(userId: string): Promise<boolean> {
-    const role = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-    });
-    if (!role) return false;
-
-    const assignment = await this.prisma.systemRoleAssignment.findUnique({
-      where: {
-        userId_roleId: { userId, roleId: role.id },
-      },
-    });
-    return !!assignment;
   }
 }

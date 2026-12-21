@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { NotFoundException } from '../../../../common/exceptions/not-found.exception';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 import { AuthenticatedUser } from '../../../../common/types/auth.types';
 import {
   buildPageMeta,
@@ -46,7 +47,10 @@ type CareEpisodeDetail = Prisma.CareEpisodeGetPayload<{
 
 @Injectable()
 export class GetVehicleHistoryHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly superAdmin: SuperAdminService,
+  ) {}
 
   /**
    * Security Review #13 (P1): the `email` of owners is PII and must only be
@@ -251,17 +255,6 @@ export class GetVehicleHistoryHandler {
     });
     if (hasOwnership) return true;
 
-    const superAdminRole = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-      select: { id: true },
-    });
-    if (!superAdminRole) return false;
-
-    const assignment = await this.prisma.systemRoleAssignment.findFirst({
-      where: { userId: user.id, roleId: superAdminRole.id },
-      select: { id: true },
-    });
-
-    return !!assignment;
+    return this.superAdmin.isSuperAdmin(user.id);
   }
 }

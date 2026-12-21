@@ -1,4 +1,5 @@
 import { GetVehicleHistoryHandler } from './get-vehicle-history.handler';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 import { AuthenticatedUser } from '../../../../common/types/auth.types';
 import { PrismaService } from '../../../../common/database/prisma.service';
 
@@ -69,6 +70,7 @@ describe('GetVehicleHistoryHandler', () => {
     };
     handler = new GetVehicleHistoryHandler(
       prismaMock as unknown as PrismaService,
+      new SuperAdminService(prismaMock as any),
     );
   });
 

@@ -1,5 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PermissionCache } from '../../../../common/cache/permission-cache';
+import { PermissionResolver } from '../../../../common/authorization/permission-resolver.service';
+import {
+  SUPER_ADMIN_ROLE_TYPE,
+  hasSuperAdminRole,
+} from '../../../../common/authorization/super-admin.service';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { CLAIM_NOT_FOUND_MESSAGE } from '../../claim-messages';
 import type {
@@ -32,6 +37,7 @@ export class GetClaimHandler {
     private readonly prisma: PrismaService,
     private readonly qr: ClaimQrService,
     private readonly permissionCache: PermissionCache,
+    private readonly permissionResolver: PermissionResolver,
   ) {}
 
   async execute({
@@ -150,11 +156,11 @@ export class GetClaimHandler {
     userId: string,
     workshopId: string,
   ): Promise<boolean> {
-    const cacheKey = `${userId}:${workshopId}`;
+    const cacheKey = this.permissionResolver.cacheKey(userId, { workshopId });
     const cached = this.permissionCache.get(cacheKey);
     if (cached) {
       return (
-        cached.systemRoles.includes('super_admin') ||
+        hasSuperAdminRole(cached.systemRoles) ||
         cached.permissions.has('vehicle-claim.review')
       );
     }
@@ -164,7 +170,9 @@ export class GetClaimHandler {
       select: { role: { select: { type: true } } },
     });
     if (
-      assignments.some((assignment) => assignment.role.type === 'super_admin')
+      assignments.some(
+        (assignment) => assignment.role.type === SUPER_ADMIN_ROLE_TYPE,
+      )
     ) {
       return true;
     }

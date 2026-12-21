@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { MemberStatus } from '@prisma/client';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../../../../common/constants';
 
 /**
@@ -18,7 +19,10 @@ interface ListWorkshopsQuery {
 
 @Injectable()
 export class ListWorkshopsHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly superAdmin: SuperAdminService,
+  ) {}
 
   async execute(query: ListWorkshopsQuery) {
     const page = Math.max(1, query.page ?? 1);
@@ -34,7 +38,7 @@ export class ListWorkshopsHandler {
     // already gated by PermissionsGuard (admin.workshops.list).
     let superAdmin = false;
     if (query.userId) {
-      superAdmin = await this.isSuperAdmin(query.userId);
+      superAdmin = await this.superAdmin.isSuperAdmin(query.userId);
       if (!superAdmin) {
         const member = await this.prisma.workshopMember.findFirst({
           where: { userId: query.userId, status: MemberStatus.active },
@@ -81,23 +85,5 @@ export class ListWorkshopsHandler {
       data: workshops,
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
-  }
-
-  /**
-   * Checks whether the user holds the platform super_admin system role.
-   */
-  private async isSuperAdmin(userId: string): Promise<boolean> {
-    const superAdminRole = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-      select: { id: true },
-    });
-    if (!superAdminRole) return false;
-
-    const assignment = await this.prisma.systemRoleAssignment.findFirst({
-      where: { userId, roleId: superAdminRole.id },
-      select: { id: true },
-    });
-
-    return !!assignment;
   }
 }

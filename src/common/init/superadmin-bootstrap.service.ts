@@ -1,6 +1,7 @@
 import { Injectable, OnApplicationBootstrap, Logger } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../database/prisma.service';
+import { SUPER_ADMIN_ROLE_TYPE } from '../authorization/super-admin.service';
 import { envs } from '../../config/envs';
 
 @Injectable()
@@ -20,7 +21,7 @@ export class SuperadminBootstrapService implements OnApplicationBootstrap {
     const existingSuperAdmin = await this.prisma.systemRoleAssignment.findFirst(
       {
         where: {
-          role: { type: 'super_admin' },
+          role: { type: SUPER_ADMIN_ROLE_TYPE },
         },
       },
     );
@@ -59,7 +60,7 @@ export class SuperadminBootstrapService implements OnApplicationBootstrap {
     }
 
     const role = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
+      where: { type: SUPER_ADMIN_ROLE_TYPE },
     });
 
     if (!role) {

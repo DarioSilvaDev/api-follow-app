@@ -6,6 +6,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import { SUPER_ADMIN_ROLE_TYPE } from '../../../../common/authorization/super-admin.service';
 import { CodedHttpException } from '../../../../common/exceptions/coded.exception';
 import { ERROR_CODES } from '../../../../common/exceptions/error-codes';
 import type { AuthenticatedUser } from '../../../../common/types/auth.types';
@@ -50,7 +51,9 @@ export class UpdateDealershipHandler {
       where: { userId: currentUser.id },
       include: { role: { select: { type: true, priority: true } } },
     });
-    const isSuperAdmin = assignments.some((a) => a.role.type === 'super_admin');
+    const isSuperAdmin = assignments.some(
+      (a) => a.role.type === SUPER_ADMIN_ROLE_TYPE,
+    );
     const updatedByRole = assignments.length
       ? assignments.reduce((best, a) =>
           a.role.priority > best.role.priority ? a : best,

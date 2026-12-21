@@ -1,5 +1,6 @@
 import { NotFoundException, ForbiddenException } from '@nestjs/common';
 import { GetDealershipHandler } from './get-dealership.handler';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 
 describe('GetDealershipHandler — dealership detail visibility (espejo #9 workshop)', () => {
   let handler: GetDealershipHandler;
@@ -17,7 +18,10 @@ describe('GetDealershipHandler — dealership detail visibility (espejo #9 works
       dealershipMember: { findUnique: jest.fn() },
       dealership: { findUnique: jest.fn() },
     };
-    handler = new GetDealershipHandler(prismaMock as any);
+    handler = new GetDealershipHandler(
+      prismaMock as any,
+      new SuperAdminService(prismaMock as any),
+    );
   });
 
   it('rejects 403 when a non-member (non-super) reads a foreign dealership', async () => {

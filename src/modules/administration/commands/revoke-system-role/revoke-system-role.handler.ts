@@ -7,6 +7,10 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { PermissionCache } from '../../../../common/cache/permission-cache';
+import {
+  SUPER_ADMIN_ROLE_TYPE,
+  SuperAdminService,
+} from '../../../../common/authorization/super-admin.service';
 import { SystemRoleRevokedEvent } from '../../events/system-role-revoked.event';
 import { RevokeSystemRoleCommand } from './revoke-system-role.command';
 import type { AuthenticatedUser } from '../../../../common/types/auth.types';
@@ -17,6 +21,7 @@ export class RevokeSystemRoleHandler {
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionCache: PermissionCache,
+    private readonly superAdmin: SuperAdminService,
   ) {}
 
   async execute(
@@ -32,15 +37,15 @@ export class RevokeSystemRoleHandler {
     });
     if (!role) throw new NotFoundException('SystemRole', command.roleId);
 
-    if (role.type === 'super_admin') {
-      const isSuperAdmin = await this.isSuperAdmin(currentUser.id);
+    if (role.type === SUPER_ADMIN_ROLE_TYPE) {
+      const isSuperAdmin = await this.superAdmin.isSuperAdmin(currentUser.id);
       if (!isSuperAdmin) {
         throw new ForbiddenException(
           'Only super admins can revoke the super_admin role',
         );
       }
 
-      const superAdminCount = await this.countSuperAdmins();
+      const superAdminCount = await this.superAdmin.countSuperAdmins();
       if (superAdminCount <= 1) {
         throw new BadRequestException(
           'Cannot revoke the last super admin in the system',
@@ -75,28 +80,5 @@ export class RevokeSystemRoleHandler {
     );
 
     this.permissionCache.invalidateUser(command.userId);
-  }
-
-  private async isSuperAdmin(userId: string): Promise<boolean> {
-    const role = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-    });
-    if (!role) return false;
-
-    const assignment = await this.prisma.systemRoleAssignment.findUnique({
-      where: { userId_roleId: { userId, roleId: role.id } },
-    });
-    return !!assignment;
-  }
-
-  private async countSuperAdmins(): Promise<number> {
-    const role = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-    });
-    if (!role) return 0;
-
-    return this.prisma.systemRoleAssignment.count({
-      where: { roleId: role.id },
-    });
   }
 }

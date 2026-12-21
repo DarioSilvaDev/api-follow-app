@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { SystemRoleType } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { AuthenticatedUser } from '../../types/auth.types';
 import {
@@ -152,7 +153,15 @@ export class ContextResolver {
     const assignment = await this.prisma.systemRoleAssignment.findFirst({
       where: {
         userId,
-        role: { type: { in: ['super_admin', 'admin', 'support'] } },
+        role: {
+          type: {
+            in: [
+              SystemRoleType.super_admin,
+              SystemRoleType.admin,
+              SystemRoleType.support,
+            ],
+          },
+        },
       },
       include: { role: true },
     });

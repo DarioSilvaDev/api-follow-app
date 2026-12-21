@@ -7,6 +7,7 @@ import {
 } from '../context/interfaces/current-context.interface';
 import { CodedHttpException } from '../exceptions/coded.exception';
 import { ERROR_CODES } from '../exceptions/error-codes';
+import { SuperAdminService } from './super-admin.service';
 
 /**
  * Capacidades de escritura expuestas por `GET /vehicles/:id` (D-12).
@@ -50,7 +51,10 @@ export type VehiclePermissionCode =
  */
 @Injectable()
 export class VehicleAccessService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly superAdmin: SuperAdminService,
+  ) {}
 
   /**
    * Full access check (D-024 A1):
@@ -105,7 +109,7 @@ export class VehicleAccessService {
     }
 
     // 5. super_admin system role
-    const hasSuperAdmin = await this.assertSuperAdmin(user.id);
+    const hasSuperAdmin = await this.superAdmin.isSuperAdmin(user.id);
     if (hasSuperAdmin) return;
 
     throw new ForbiddenException('You do not have access to this vehicle');
@@ -164,7 +168,7 @@ export class VehicleAccessService {
     }
 
     // 5. super_admin system role
-    const hasSuperAdmin = await this.assertSuperAdmin(user.id);
+    const hasSuperAdmin = await this.superAdmin.isSuperAdmin(user.id);
     if (hasSuperAdmin) return;
 
     throw new ForbiddenException('You do not have access to this vehicle');
@@ -201,7 +205,7 @@ export class VehicleAccessService {
     if (hasOwnership) return;
 
     // 3. super_admin system role
-    const hasSuperAdmin = await this.assertSuperAdmin(user.id);
+    const hasSuperAdmin = await this.superAdmin.isSuperAdmin(user.id);
     if (hasSuperAdmin) return;
 
     throw new ForbiddenException(
@@ -289,7 +293,7 @@ export class VehicleAccessService {
     });
     if (hasOwnership) return { allowed: true, hasAccessRow: false };
 
-    if (await this.assertSuperAdmin(userId)) {
+    if (await this.superAdmin.isSuperAdmin(userId)) {
       return { allowed: true, hasAccessRow: false };
     }
 
@@ -339,7 +343,7 @@ export class VehicleAccessService {
   }): Promise<VehicleCapabilities> {
     const { vehicleId, userId, context } = params;
 
-    if (await this.assertSuperAdmin(userId)) {
+    if (await this.superAdmin.isSuperAdmin(userId)) {
       return { canEdit: true, canRecordMileage: true, canCorrectVin: true };
     }
 
@@ -640,24 +644,6 @@ export class VehicleAccessService {
     );
 
     return association.length > 0;
-  }
-
-  /**
-   * Checks if the user has a super_admin system role.
-   */
-  private async assertSuperAdmin(userId: string): Promise<boolean> {
-    const superAdmin = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-      select: { id: true },
-    });
-    if (!superAdmin) return false;
-
-    const hasRole = await this.prisma.systemRoleAssignment.findFirst({
-      where: { userId, roleId: superAdmin.id },
-      select: { id: true },
-    });
-
-    return !!hasRole;
   }
 }
 

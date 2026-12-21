@@ -7,12 +7,14 @@ import {
   VehicleAccessService,
   VehicleCapabilities,
 } from '../../../../common/authorization/vehicle-access.service';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 
 @Injectable()
 export class GetVehicleHandler {
   constructor(
     private readonly prisma: PrismaService,
     private readonly vehicleAccess: VehicleAccessService,
+    private readonly superAdmin: SuperAdminService,
   ) {}
 
   /**
@@ -118,17 +120,6 @@ export class GetVehicleHandler {
     });
     if (hasOwnership) return true;
 
-    const superAdminRole = await this.prisma.systemRole.findUnique({
-      where: { type: 'super_admin' },
-      select: { id: true },
-    });
-    if (!superAdminRole) return false;
-
-    const assignment = await this.prisma.systemRoleAssignment.findFirst({
-      where: { userId: user.id, roleId: superAdminRole.id },
-      select: { id: true },
-    });
-
-    return !!assignment;
+    return this.superAdmin.isSuperAdmin(user.id);
   }
 }

@@ -1,3 +1,5 @@
+import { SUPER_ADMIN_ROLE_TYPE } from '../../../common/authorization/super-admin.service';
+
 export class RoleDto {
   id!: string;
   type!: string;
@@ -26,7 +28,7 @@ export class RoleDto {
     return {
       ...base,
       permissions:
-        assignment.role.type === 'super_admin'
+        assignment.role.type === SUPER_ADMIN_ROLE_TYPE
           ? ['*']
           : (assignment.role.permissions?.map((rp) => rp.permission.code) ??
             []),

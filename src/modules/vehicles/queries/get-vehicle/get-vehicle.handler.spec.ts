@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { GetVehicleHandler } from './get-vehicle.handler';
+import { SuperAdminService } from '../../../../common/authorization/super-admin.service';
 import { AuthenticatedUser } from '../../../../common/types/auth.types';
 
 describe('GetVehicleHandler — FIX-PII (§34) email exposure in vehicle detail', () => {
@@ -89,7 +90,11 @@ describe('GetVehicleHandler — FIX-PII (§34) email exposure in vehicle detail'
         canCorrectVin: false,
       }),
     };
-    handler = new GetVehicleHandler(prismaMock as any, vehicleAccessMock as any);
+    handler = new GetVehicleHandler(
+      prismaMock as any,
+      vehicleAccessMock as any,
+      new SuperAdminService(prismaMock as any),
+    );
   });
 
   const ownershipUserSelect = () =>
