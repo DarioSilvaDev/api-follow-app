@@ -1,21 +1,30 @@
 # Arquitectura — Follow App
 
-> Monolito Modular con CQRS ligero, Repository Pattern + Prisma, Domain Events via EventEmitter2.
+> Monolito modular con CQRS ligero, Repository Pattern + Prisma, Domain Events via EventEmitter2.
+
+Este documento describe la arquitectura **implementada**. La fuente de verdad es el
+código: `src/app.module.ts` (módulos activos) y `prisma/schema.prisma` (modelo de datos).
+Las listas de módulos o carpetas de este documento deben mantenerse alineadas con
+esos archivos.
 
 ---
 
 ## Stack
 
-| Capa       | Tecnología                            |
-| ---------- | ------------------------------------- |
-| Framework  | NestJS 11                             |
-| Lenguaje   | TypeScript (strict)                   |
-| ORM        | Prisma 6                              |
-| Eventos    | @nestjs/event-emitter (EventEmitter2) |
-| Validación | class-validator + class-transformer   |
-| Auth       | JWT + bcrypt                          |
-| Logging    | pino (nestjs-pino)                    |
-| DB         | PostgreSQL                            |
+| Capa       | Tecnología                                     |
+| ---------- | ---------------------------------------------- |
+| Framework  | NestJS 11 (Express)                            |
+| Lenguaje   | TypeScript (strict)                            |
+| ORM        | Prisma 6                                       |
+| DB         | PostgreSQL                                     |
+| Eventos    | @nestjs/event-emitter (EventEmitter2)           |
+| Validación | class-validator + class-transformer             |
+| Auth       | Passport + JWT + bcrypt                        |
+| Logging    | pino (nestjs-pino)                             |
+| Storage    | AWS SDK S3 (compatible Cloudflare R2 / B2)      |
+| Rate limit | @nestjs/throttler (buckets selectivos)          |
+| Seguridad  | helmet, cookie-parser, CSRF por Origin/Referer  |
+| Observab.  | @nestjs/observe (traces) + pino (logs)          |
 
 ---
 
@@ -24,95 +33,118 @@
 ```
 src/
 ├── common/                    # Infraestructura compartida
-│   ├── database/
-│   │   ├── prisma.service.ts
-│   │   └── prisma.module.ts
-│   ├── commands/
-│   │   └── base.command.ts
-│   ├── queries/
-│   │   └── base.query.ts
-│   ├── events/
-│   │   └── base-event.ts
-│   ├── exceptions/
-│   ├── guards/
-│   ├── interceptors/
+│   ├── authorization/         # PermissionResolver, RoleCacheInvalidator,
+│   │                          # WorkshopOwnerInvariant, VehicleAccessService
+│   ├── cache/                 # Cachés in-process (TTL/LRU): permisos, sesión,
+│   │                          # catálogo, URLs firmadas
+│   ├── commands/              # BaseCommand
+│   ├── constants/
+│   ├── context/               # Contexto activo (ContextGuard, resolver, servicios)
+│   ├── database/              # PrismaService + PrismaModule (@Global)
+│   ├── dates/
 │   ├── decorators/
-│   └── constants/
-│
-├── infrastructure/            # Servicios externos (adapters)
-│   ├── mail/
-│   ├── storage/
-│   ├── cache/
-│   └── queue/
-│
-├── modules/                   # Bounded contexts
-│   ├── auth/
-│   ├── users/
-│   ├── workshops/
+│   ├── events/                # BaseEvent
+│   ├── exceptions/
+│   ├── filters/               # AllExceptionsFilter
+│   ├── guards/                # Guards de autorización y CSRF
+│   ├── init/                  # Bootstrap (superadmin)
+│   ├── mail/                  # Envío de emails
+│   ├── phone/
+│   ├── queries/               # BaseQuery
+│   ├── storage/               # S3/R2/B2
+│   ├── types/
+│   ├── uploads/               # Sweeper de archivos temporales
+│   ├── utils/
+│   ├── validation/
 │   ├── vehicles/
-│   ├── maintenance/
-│   ├── scheduling/
-│   ├── billing/
-│   ├── administration/
-│   └── notifications/
+│   └── authorization.module.ts
 │
+├── config/                    # envs.ts (dotenv + validación Joi)
+├── data/                      # Datos estáticos
+├── modules/                   # Contextos de dominio (ver abajo)
+├── @types/                    # Tipos globales
 ├── app.module.ts
-└── main.ts
+├── main.ts
+└── observe.ts                 # Wiring de observabilidad
 ```
+
+Los adapters de servicios externos (mail, storage, cache) viven en
+`src/common/`.
 
 ---
 
-## Mapeo Prisma → Bounded Contexts
+## Módulos activos
 
-| Modelos en schema.prisma                                                                                                                                                                                                                  | Bounded Context    | Módulo            |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------------- |
-| User, UserCredential, UserSession, EmailVerification, PasswordReset, ApiKey, OauthAccount, UserMfa, LoginHistory                                                                                                                          | **Users**          | `users/`          |
-| — (lógica de login, refresh, registro, verificación)                                                                                                                                                                                      | **Auth**           | `auth/`           |
-| Workshop, WorkshopBranch, WorkshopRole, WorkshopMember, WorkshopInvitation, BusinessHour, BusinessHourException, Specialty, WorkshopSpecialty                                                                                             | **Workshops**      | `workshops/`      |
-| Vehicle, VehicleBrand, VehicleModel, VehicleVersion, VehiclePhoto, VehicleDocument, VehicleMileage, VehicleOwnership, VehicleTransfer, VehicleTransferEvent, VehicleAccess, VehicleAccessPermission, VehicleShare, VehicleSharePermission | **Vehicles**       | `vehicles/`       |
-| — (ServiceRecord, WorkOrder, Estimate, Inspection, Diagnosis)                                                                                                                                                                             | **Maintenance**    | `maintenance/`    |
-| — (Appointment, CalendarEvent)                                                                                                                                                                                                            | **Scheduling**     | `scheduling/`     |
-| Plan, Subscription, PlanPermission                                                                                                                                                                                                        | **Billing**        | `billing/`        |
-| Permission, SystemRole, SystemRoleAssignment, SystemRolePermission                                                                                                                                                                        | **Administration** | `administration/` |
-| — (Email, Push, In-App)                                                                                                                                                                                                                   | **Notifications**  | `notifications/`  |
+Registrados en `src/app.module.ts`:
+
+| Módulo            | Responsabilidad                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------- |
+| `administration/` | Gestión de plataforma: usuarios, roles de sistema, permisos, estado de talleres, impersonación.           |
+| `auth/`           | Registro, login, refresh/logout, reset de contraseña, verificación y `JwtAuthGuard`/estrategia JWT.       |
+| `care-episodes/`  | Atenciones del vehículo: check-in, cierre, verificación/rechazo, adjuntos, consultas de servicio.        |
+| `dashboard/`      | Métricas por contexto: super admin, taller, mecánico y dueño.                                            |
+| `dealerships/`    | Concesionarias: miembros, roles, invitaciones, wizard y datos de la concesionaria.                       |
+| `email-delivery/` | Observabilidad de emails: webhook firmado de Resend + consulta admin de mensajes.                        |
+| `maintenance/`    | Turnos, órdenes de trabajo, presupuestos y registros de servicio.                                        |
+| `users/`          | Usuarios: alta/edición/baja, perfil, alias y wizard.                                                     |
+| `vehicle-catalog/`| Catálogo de marcas, modelos y versiones (consulta pública + administración).                             |
+| `vehicle-claims/` | Reclamo público de vehículo: invitación, verificación, commit, revisión y revocación.                    |
+| `vehicles/`       | Vehículos: alta/edición, transferencias, kilometraje, accesos/compartición y QR público de transferencia. |
+| `workshops/`      | Talleres: sucursales, miembros, roles, invitaciones, catálogo, búsqueda/público y wizard.                 |
+
+### `CareEpisode` es un concepto central
+
+`CareEpisode` representa una atención concreta de un vehículo (código) y se
+persiste en `care_episodes` (DB). La UI lo llama **Atención** / **Ingreso de
+Servicio**. El historial y el timeline del vehículo se construyen a partir de
+episodios y otros eventos del dominio; no se crean conceptos paralelos para la
+misma realidad.
 
 ---
 
-## Módulo de ejemplo — `users/`
+## Infraestructura compartida
+
+- **`PrismaModule`** es `@Global`: un único `PrismaService` por proceso.
+- **`AuthorizationModule`** expone `PermissionCache`, `UserSessionCache`,
+  `PermissionResolver`, `RoleCacheInvalidator`, `WorkshopOwnerInvariant`,
+  `ContextModule`, `VehicleAccessService` y los guards de autorización.
+- **`CacheModule`** es `@Global` y provee `CatalogCache` a todo el proceso.
+- **`MailModule`** y **`StorageModule`** concentran los adapters externos.
+- **`EventEmitterModule`** es el bus de eventos in-process.
+- **`ThrottlerModule`** define buckets nombrados; `ThrottlerGuard` se aplica solo
+  en endpoints sensibles, no globalmente.
+- **`ObserveModule`** + **`LoggerModule`** (pino) cubren trazas y logs.
+
+---
+
+## Patrón por módulo
+
+Cada contexto en `src/modules/<context>/` crece por necesidad. Cuando aplica:
 
 ```
-users/
-├── commands/
-│   ├── create-user/
-│   │   ├── create-user.command.ts
-│   │   └── create-user.handler.ts
-│   ├── update-user/
-│   └── delete-user/
-├── queries/
-│   ├── get-user/
-│   │   └── get-user.handler.ts
-│   ├── list-users/
-│   └── search-users/
-├── controllers/
-│   └── users.controller.ts
-├── repositories/
-│   ├── user.repository.ts
-│   └── prisma-user.repository.ts
-├── events/
-│   ├── user-created.event.ts
-│   └── user-updated.event.ts
-├── listeners/
-│   ├── send-welcome-email.listener.ts
-│   └── create-default-settings.listener.ts
+<context>/
+├── commands/<accion>/
+│   ├── <accion>.command.ts     # datos planos
+│   └── <accion>.handler.ts     # @Injectable() { execute(cmd) }
+├── queries/<consulta>/
+│   ├── <consulta>.query.ts
+│   └── <consulta>.handler.ts   # puede usar PrismaService directo si es lectura
+├── controllers/               # HTTP, validan DTOs
+├── repositories/              # interfaz + implementación Prisma
+├── events/                    # hechos de negocio
+├── listeners/                 # @OnEvent(...)
 ├── dto/
-│   ├── create-user.dto.ts
-│   ├── update-user.dto.ts
-│   └── user-response.dto.ts
-├── tokens.ts
-└── users.module.ts
+├── services/
+├── tokens.ts                  # *_REPOSITORY = Symbol(...)
+└── <context>.module.ts
 ```
 
-### Patrón por archivo
+No todos los módulos tienen todas las carpetas: un módulo simple puede no tener
+repositorio propio o eventos.
+
+---
+
+## Patrón por archivo
 
 **Command** — clase plana con datos:
 
@@ -259,91 +291,27 @@ POST /users { email, firstName, lastName, password }
 
 6. **Commands reciben DTOs validados** directamente. El controller valida con class-validator, pasa al Command.
 
-7. **Sin @nest/cqrs**. Cada Command/Query es una clase simple; su Handler es un `@Injectable()` de Nest con un método `execute()`.
+7. **Sin `@nestjs/cqrs`** (ADR-008). Cada Command/Query es una clase simple; su Handler es un `@Injectable()` de Nest con un método `execute()`.
 
 ---
 
-## Plan de migración por fases
+## Autorización y contexto activo
 
-### Fase 1 — Fundación (common/ + infrastructure/)
+- Los permisos pertenecen al **contexto activo** (personal, taller o concesionaria),
+  no al usuario: `ContextModule` resuelve el contexto y `PermissionResolver`
+  resuelve las capacidades efectivas.
+- `PermissionResolver` compone permisos de roles de sistema y del rol del miembro
+  en el contexto. Un miembro inactivo no aporta permisos (fail-closed).
+- Guards relevantes: `JwtAuthGuard` (en `modules/auth/strategies/`), `ContextGuard`
+  (en `common/context/guards/`) y los de `common/guards/`: `WorkshopGuard`,
+  `WorkshopOnlyGuard`, `DealershipGuard`, `DealershipOnlyGuard`,
+  `PermissionsGuard`, `ConditionalPermissionsGuard`, además del `CsrfOriginGuard`
+  global.
+- Los decoradores `@Permissions(...)` declaran el permiso requerido por endpoint.
+- La autorización se aplica siempre en backend; el frontend no es la fuente de verdad.
 
-```
-src/
-├── common/
-│   ├── database/
-│   │   ├── prisma.service.ts
-│   │   └── prisma.module.ts        # @Global()
-│   ├── commands/
-│   │   └── base.command.ts
-│   ├── queries/
-│   │   └── base.query.ts
-│   ├── events/
-│   │   └── base-event.ts
-│   ├── exceptions/
-│   ├── guards/
-│   ├── interceptors/
-│   ├── decorators/
-│   └── constants/
-│
-├── infrastructure/
-│   ├── mail/
-│   └── storage/
-```
-
-### Fase 2 — Módulo piloto: `users/`
-
-- Implementar el módulo completo con todos los patrones
-- Servir como referencia para los demás módulos
-- Registrar en `AppModule`
-
-### Fase 3 — Migración y creación de módulos
-
-| Orden | Módulo            | Acción                                                   | Depende de          |
-| ----- | ----------------- | -------------------------------------------------------- | ------------------- |
-| 1     | `users/`          | Reestructurar desde `user/`                              | —                   |
-| 2     | `auth/`           | Reestructurar: login, register, refresh                  | users               |
-| 3     | `vehicles/`       | Merge `vehicle/` + `ownerships/`                         | users               |
-| 4     | `workshops/`      | Merge `workshops/` + `employees/`                        | users               |
-| 5     | `notifications/`  | Reestructurar desde `notifications/`                     | —                   |
-| 6     | `maintenance/`    | Merge `service-records/` + `estimates/` + `work-orders/` | vehicles, workshops |
-| 7     | `scheduling/`     | Merge `appointments/`                                    | vehicles, workshops |
-| 8     | `billing/`        | Crear desde 0                                            | workshops           |
-| 9     | `administration/` | Crear desde 0                                            | —                   |
-
-### Módulos legacy a eliminar (después de migrar)
-
-```
-src/modules/
-  appointments/    → scheduling/
-  employees/       → workshops/
-  estimates/       → maintenance/
-  ownerships/      → vehicles/
-  service-records/ → maintenance/
-  user/            → users/
-  vehicle/         → vehicles/
-  work-orders/     → maintenance/
-```
-
-### AppModule final
-
-```ts
-@Module({
-  imports: [
-    PrismaModule,
-    EventEmitterModule.forRoot(),
-    UsersModule,
-    AuthModule,
-    WorkshopsModule,
-    VehiclesModule,
-    MaintenanceModule,
-    SchedulingModule,
-    BillingModule,
-    AdministrationModule,
-    NotificationsModule,
-  ],
-})
-export class AppModule {}
-```
+Ver `docs/ADR/ADR-002--Active Context.md` y
+`docs/ADR/ADR-003--Authorization & Permission Engine.md`.
 
 ---
 
@@ -364,7 +332,7 @@ commands/
 queries/
 ├── get-user/
 │   ├── get-user.query.ts         # clase con filtros/params
-│   └── get-user.handler.ts      # @Injectable() { execute(query): Promise<R> }
+│   └── get-user.handler.ts       # @Injectable() { execute(query): Promise<R> }
 ```
 
 Los handlers de **Query** pueden inyectar `PrismaService` directamente (sin repositorio) para consultas de solo lectura.
@@ -378,9 +346,11 @@ Los handlers de **Query** pueden inyectar `PrismaService` directamente (sin repo
 | Nombres de archivo    | `kebab-case`                                               |
 | Nombres de clase      | `PascalCase`                                               |
 | Nombres de tokens     | `UPPER_SNAKE_CASE`                                         |
-| Nombre de evento      | `dominio.accion` (ej: `user.created`)                      |
+| Nombre de evento      | `dominio.accion` (ej: `care-episode.closed`)                |
 | Método de handler     | `.execute()`                                               |
-| Método de repositorio | `.create()`, `.update()`, `.delete()`, `.findById()`, etc. |
+| Método de repositorio | `.create()`, `.update()`, `.delete()`, `.findById()`, etc.  |
 | DTO de entrada        | `CreateUserDto` (con decoradores class-validator)          |
 | DTO de salida         | `UserResponseDto` (con decoradores class-transformer)      |
-| Inyección             | `@Inject(TOKEN)` en handler, `@Injectable()` en listeners  |
+| Inyección             | `@Inject(TOKEN)` en handler, `@Injectable()` en providers   |
+| Tests unitarios       | `*.spec.ts` junto al código (`jest.config.js` usa `rootDir: src`) |
+| Tests E2E             | `test/` con `test/jest-e2e.json`                            |

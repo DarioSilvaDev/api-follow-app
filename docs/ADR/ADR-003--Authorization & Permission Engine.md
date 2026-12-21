@@ -103,6 +103,9 @@ Receptionist
 Viewer
 Nivel 3 — Plan
 
+> Estado (2026-12-21): **no implementado**. El plan no gatea features todavía;
+> ver «Estado de implementación» al final de este documento.
+
 Esta capa me parece una de las más interesantes.
 
 No otorga permisos.
@@ -430,3 +433,56 @@ Con esto evitamos crear decenas de permisos casi idénticos y ganamos mucha expr
 El AuthorizationEngine seguiría resolviendo qué permisos tiene el contexto, mientras que una Policy (o el propio caso de uso cuando corresponda) interpretaría el alcance (self, assigned, branch, workshop, any).
 
 No lo implementaría en el primer sprint del MVP, pero sí dejaría el diseño preparado porque encaja muy bien con la visión de una plataforma donde un mismo usuario puede ser propietario en un taller, mecánico en otro y propietario de vehículos en su contexto personal. Cuando lleguemos a módulos como Órdenes de Trabajo, Inventario o Garantías, ese concepto de scope nos va a dar mucha flexibilidad sin multiplicar la cantidad de permisos.
+
+---
+
+## Estado de implementación (P1-08, 2026-12-21)
+
+### Decisión
+
+**El Nivel 3 (Plan → Features) NO existe en el código actual.** El plan o la
+suscripción no gatean funcionalidades: la autorización se resuelve únicamente por
+permisos de rol. No se implementa gating en esta tarea.
+
+### Qué existe hoy (verificado en `development`)
+
+- `prisma/schema.prisma` define `Plan`, `Subscription` y `PlanPermission`.
+  `PlanPermission` relaciona un `Plan` con un `Permission` (no con un concepto
+  separado de Feature).
+- Ningún guard, resolver ni servicio lee `Plan`, `Subscription` o `PlanPermission`
+  para autorizar. El único uso en `src/` es un `_count` en
+  `administration/commands/delete-permission/delete-permission.handler.ts`, que
+  impide borrar un permiso referenciado por un plan.
+- `PermissionResolver` (`src/common/authorization/permission-resolver.service.ts`)
+  compone solo permisos de roles de sistema y del rol del miembro en el contexto
+  activo. No hay filtro por plan.
+- No existe `Feature`/`PlanFeature`, ni un guard de features, ni eventos de cambio
+  de plan/suscripción.
+- El código de billing/suscripciones no forma parte de `development`; hay diseño y
+  documentación en `docs/subscriptions/`.
+
+### Consecuencia operativa
+
+- Un permiso efectivo hoy = unión de los permisos de los roles del usuario en el
+  contexto activo, sin ninguna restricción por plan.
+- Mientras el Nivel 3 no exista, no debe agregarse gating ad-hoc en controllers o
+  handlers: cualquier límite por plan debe implementarse en el motor de
+  autorización y con una política explícita.
+
+### Criterio para implementarlo en el futuro
+
+1. **Separar los conceptos**: modelar `Feature`/`PlanFeature` (o tratar
+   `PlanPermission` como catálogo de features) sin mezclar Feature con Permission
+   de seguridad.
+2. **Motor**: que la resolución de capacidades devuelva
+   `{ permissions, features }` para el contexto activo.
+3. **Gating**: un guard de feature (`@RequiresFeature(...)`) o la integración en
+   `PermissionsGuard`, con decisión explícita y fail-closed para talleres sin
+   suscripción activa (política de producto pendiente: ¿sin plan = sin features o
+   plan mínimo por defecto?).
+4. **Invalidación**: al cambiar plan o suscripción debe invalidarse la caché de
+   permisos/capacidades (hoy no existe ese evento).
+5. **Tests**: rol con permiso + plan sin feature ⇒ 403; plan con feature + rol sin
+   permiso ⇒ 403; cambio de plan invalida la caché.
+6. **Multi-instancia**: la caché de capacidades comparte el límite in-process
+   documentado en `docs/designs/permission-cache-store.md`.
