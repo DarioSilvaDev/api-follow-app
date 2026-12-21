@@ -5,6 +5,8 @@ export class UpdateAppointmentCommand extends BaseCommand {
   constructor(
     public readonly id: string,
     public readonly dto: UpdateAppointmentDto,
+    /** Taller del contexto (P0-04): scope de los ids anidados. */
+    public readonly workshopId: string,
   ) {
     super();
   }

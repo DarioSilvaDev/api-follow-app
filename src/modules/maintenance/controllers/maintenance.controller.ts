@@ -24,6 +24,7 @@ import { ActiveContext } from '../../../common/context/decorators/current-contex
 import type { CurrentContext } from '../../../common/context/interfaces/current-context.interface';
 import { PrismaService } from '../../../common/database/prisma.service';
 import { VehicleAccessService } from '../../../common/authorization/vehicle-access.service';
+import { PermissionResolver } from '../../../common/authorization/permission-resolver.service';
 import { AppointmentStatus, WorkOrderStatus } from '@prisma/client';
 import {
   CreateAppointmentDto,
@@ -73,6 +74,7 @@ export class MaintenanceController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly vehicleAccessService: VehicleAccessService,
+    private readonly permissionResolver: PermissionResolver,
     private readonly createAppointmentHandler: CreateAppointmentHandler,
     private readonly updateAppointmentHandler: UpdateAppointmentHandler,
     private readonly cancelAppointmentHandler: CancelAppointmentHandler,
@@ -110,6 +112,107 @@ export class MaintenanceController {
     });
   }
 
+  /**
+   * P0-04 / F-04: los comandos de escritura llevan el `workshopId` del
+   * contexto para que el handler valide la pertenencia de ids anidados.
+   * `WorkshopOnlyGuard` ya lo garantiza en estas rutas; esto lo hace explícito
+   * para TypeScript y fail-closed si un guard cambia en el futuro.
+   */
+  private requireWorkshopId(ctx: CurrentContext): string {
+    if (ctx.type !== 'WORKSHOP') {
+      throw new ForbiddenException(
+        'This operation requires a WORKSHOP context',
+      );
+    }
+    return ctx.workshopId;
+  }
+
+  /**
+   * F-01 / P0-01 (default-deny): resuelve el scope de los listados de
+   * mantenimiento antes de ejecutar el handler. Ningún contexto de tenant
+   * llega al handler sin un scope probado (workshopId o vehicleId).
+   *
+   * - PERSONAL: exige `vehicleId` + `assertVehicleAccess` (flujo actual).
+   * - WORKSHOP: usa el `workshopId` del contexto; mismatch → 403.
+   * - DEALERSHIP: exige `vehicleId` + `assertOwnershipOrSharedAccess`
+   *   (la concesionaria titular ya está soportada ahí); si no, 403.
+   * - PLATFORM: exige `super_admin` o `admin.maintenance.list`; si no, 403.
+   *
+   * @returns workshopId efectivo. Puede ser `undefined` solo cuando la
+   *          consulta queda acotada por `vehicleId` (PERSONAL/DEALERSHIP) o
+   *          cuando PLATFORM autorizado consulta la plataforma completa.
+   */
+  private async resolveMaintenanceListScope(params: {
+    ctx: CurrentContext;
+    user: AuthenticatedUser;
+    resourceLabel: string;
+    workshopId?: string;
+    vehicleId?: string;
+  }): Promise<string | undefined> {
+    const { ctx, user, resourceLabel, workshopId, vehicleId } = params;
+
+    switch (ctx.type) {
+      case 'PERSONAL': {
+        if (workshopId) {
+          throw new ForbiddenException(
+            `Cannot list ${resourceLabel} for a workshop in PERSONAL context`,
+          );
+        }
+        if (!vehicleId) {
+          throw new ForbiddenException(
+            'vehicleId is required in PERSONAL context',
+          );
+        }
+        await this.assertVehicleAccess(vehicleId, user, ctx);
+        return undefined;
+      }
+
+      case 'WORKSHOP': {
+        if (workshopId && workshopId !== ctx.workshopId) {
+          throw new ForbiddenException(
+            `Cannot list ${resourceLabel} for a different workshop`,
+          );
+        }
+        // El tenant del contexto SIEMPRE acota la consulta.
+        return ctx.workshopId;
+      }
+
+      case 'DEALERSHIP': {
+        // Default-deny: sin vehicleId no hay forma de acotar la consulta al
+        // tenant de la concesionaria (no hay workshopId de contexto).
+        if (!vehicleId) {
+          throw new ForbiddenException(
+            'vehicleId is required in DEALERSHIP context',
+          );
+        }
+        await this.vehicleAccessService.assertOwnershipOrSharedAccess({
+          vehicleId,
+          user,
+          context: ctx,
+        });
+        return workshopId;
+      }
+
+      case 'PLATFORM': {
+        const effective = await this.permissionResolver.resolve(user.id, {});
+        const isPlatformAdmin =
+          effective.systemRoles.includes('super_admin') ||
+          effective.permissions.has('admin.maintenance.list');
+        if (!isPlatformAdmin) {
+          // `admin.dashboard` NO alcanza para leer mantenimiento cross-tenant.
+          throw new ForbiddenException(
+            'Missing required permissions to list maintenance records',
+          );
+        }
+        return workshopId;
+      }
+
+      default: {
+        throw new ForbiddenException('Invalid context');
+      }
+    }
+  }
+
   // ──────────────────────────────────────────────────────────
   // CREATE endpoints (validate vehicleId from DTO)
   // ──────────────────────────────────────────────────────────
@@ -122,7 +225,8 @@ export class MaintenanceController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    if (ctx.type === 'WORKSHOP' && dto.workshopId !== ctx.workshopId) {
+    const workshopId = this.requireWorkshopId(ctx);
+    if (dto.workshopId !== workshopId) {
       throw new ForbiddenException(
         'Cannot create appointment for a different workshop',
       );
@@ -130,7 +234,7 @@ export class MaintenanceController {
     // D-024 A1: validate access to the vehicle
     await this.assertVehicleAccess(dto.vehicleId, user, ctx);
     const appointment = await this.createAppointmentHandler.execute(
-      new CreateAppointmentCommand(dto, user.id),
+      new CreateAppointmentCommand(dto, user.id, workshopId),
     );
     return AppointmentResponseDto.from(appointment);
   }
@@ -143,7 +247,8 @@ export class MaintenanceController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    if (ctx.type === 'WORKSHOP' && dto.workshopId !== ctx.workshopId) {
+    const workshopId = this.requireWorkshopId(ctx);
+    if (dto.workshopId !== workshopId) {
       throw new ForbiddenException(
         'Cannot create work order for a different workshop',
       );
@@ -151,7 +256,7 @@ export class MaintenanceController {
     await this.assertVehicleAccess(dto.vehicleId, user, ctx);
     const number = `WO-${Date.now()}`;
     const workOrder = await this.createWorkOrderHandler.execute(
-      new CreateWorkOrderCommand(dto, user.id, number),
+      new CreateWorkOrderCommand(dto, user.id, number, workshopId),
     );
     return WorkOrderResponseDto.from(workOrder);
   }
@@ -164,14 +269,15 @@ export class MaintenanceController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    if (ctx.type === 'WORKSHOP' && dto.workshopId !== ctx.workshopId) {
+    const workshopId = this.requireWorkshopId(ctx);
+    if (dto.workshopId !== workshopId) {
       throw new ForbiddenException(
         'Cannot create service record for a different workshop',
       );
     }
     await this.assertVehicleAccess(dto.vehicleId, user, ctx);
     const record = await this.createServiceRecordHandler.execute(
-      new CreateServiceRecordCommand(dto),
+      new CreateServiceRecordCommand(dto, workshopId),
     );
     return ServiceRecordResponseDto.from(record);
   }
@@ -184,7 +290,8 @@ export class MaintenanceController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    if (ctx.type === 'WORKSHOP' && dto.workshopId !== ctx.workshopId) {
+    const workshopId = this.requireWorkshopId(ctx);
+    if (dto.workshopId !== workshopId) {
       throw new ForbiddenException(
         'Cannot create estimate for a different workshop',
       );
@@ -192,7 +299,7 @@ export class MaintenanceController {
     await this.assertVehicleAccess(dto.vehicleId, user, ctx);
     const number = `EST-${Date.now()}`;
     const estimate = await this.createEstimateHandler.execute(
-      new CreateEstimateCommand(dto, user.id, number),
+      new CreateEstimateCommand(dto, user.id, number, workshopId),
     );
     return EstimateResponseDto.from(estimate);
   }
@@ -213,32 +320,16 @@ export class MaintenanceController {
     @Query('page') page?: number,
     @Query('limit') limit?: number,
   ) {
-    // D-024 A1: PERSONAL requires validated vehicleId
-    if (ctx.type === 'PERSONAL') {
-      if (workshopId) {
-        throw new ForbiddenException(
-          'Cannot list appointments for a workshop in PERSONAL context',
-        );
-      }
-      if (!vehicleId) {
-        throw new ForbiddenException(
-          'vehicleId is required in PERSONAL context',
-        );
-      }
-      await this.assertVehicleAccess(vehicleId, user, ctx);
-    }
+    // F-01 / P0-01: default-deny por contexto. El handler nunca recibe una
+    // consulta sin scope de tenant (workshopId o vehicleId probado).
+    const effectiveWorkshopId = await this.resolveMaintenanceListScope({
+      ctx,
+      user,
+      resourceLabel: 'appointments',
+      workshopId,
+      vehicleId,
+    });
 
-    // WORKSHOP: context workshopId takes precedence; mismatch → 403
-    if (ctx.type === 'WORKSHOP') {
-      if (workshopId && workshopId !== ctx.workshopId) {
-        throw new ForbiddenException(
-          'Cannot list appointments for a different workshop',
-        );
-      }
-    }
-
-    const effectiveWorkshopId =
-      ctx.type === 'WORKSHOP' ? ctx.workshopId : workshopId;
     return this.listAppointmentsHandler.execute({
       workshopId: effectiveWorkshopId,
       vehicleId,
@@ -260,30 +351,15 @@ export class MaintenanceController {
     @Query('page') page?: number,
     @Query('limit') limit?: number,
   ) {
-    if (ctx.type === 'PERSONAL') {
-      if (workshopId) {
-        throw new ForbiddenException(
-          'Cannot list work orders for a workshop in PERSONAL context',
-        );
-      }
-      if (!vehicleId) {
-        throw new ForbiddenException(
-          'vehicleId is required in PERSONAL context',
-        );
-      }
-      await this.assertVehicleAccess(vehicleId, user, ctx);
-    }
+    // F-01 / P0-01: mismo contrato default-deny que listAppointments.
+    const effectiveWorkshopId = await this.resolveMaintenanceListScope({
+      ctx,
+      user,
+      resourceLabel: 'work orders',
+      workshopId,
+      vehicleId,
+    });
 
-    if (ctx.type === 'WORKSHOP') {
-      if (workshopId && workshopId !== ctx.workshopId) {
-        throw new ForbiddenException(
-          'Cannot list work orders for a different workshop',
-        );
-      }
-    }
-
-    const effectiveWorkshopId =
-      ctx.type === 'WORKSHOP' ? ctx.workshopId : workshopId;
     return this.listWorkOrdersHandler.execute({
       workshopId: effectiveWorkshopId,
       vehicleId,
@@ -324,15 +400,16 @@ export class MaintenanceController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    const workshopId = this.requireWorkshopId(ctx);
     const existing = await this.getAppointmentHandler.execute(id);
-    if (ctx.type === 'WORKSHOP' && existing.workshopId !== ctx.workshopId) {
+    if (existing.workshopId !== workshopId) {
       throw new ForbiddenException(
         'Appointment does not belong to this workshop',
       );
     }
     await this.assertVehicleAccess(existing.vehicleId, user, ctx);
     return this.updateAppointmentHandler.execute(
-      new UpdateAppointmentCommand(id, dto),
+      new UpdateAppointmentCommand(id, dto, workshopId),
     );
   }
 
@@ -345,15 +422,16 @@ export class MaintenanceController {
     @CurrentUser() user: AuthenticatedUser,
     @Body('reason') reason?: string,
   ) {
+    const workshopId = this.requireWorkshopId(ctx);
     const existing = await this.getAppointmentHandler.execute(id);
-    if (ctx.type === 'WORKSHOP' && existing.workshopId !== ctx.workshopId) {
+    if (existing.workshopId !== workshopId) {
       throw new ForbiddenException(
         'Appointment does not belong to this workshop',
       );
     }
     await this.assertVehicleAccess(existing.vehicleId, user, ctx);
     return this.cancelAppointmentHandler.execute(
-      new CancelAppointmentCommand(id, reason),
+      new CancelAppointmentCommand(id, workshopId, reason),
     );
   }
 
@@ -384,15 +462,21 @@ export class MaintenanceController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    const workshopId = this.requireWorkshopId(ctx);
     const existing = await this.getWorkOrderHandler.execute(id);
-    if (ctx.type === 'WORKSHOP' && existing.workshopId !== ctx.workshopId) {
+    if (existing.workshopId !== workshopId) {
       throw new ForbiddenException(
         'Work order does not belong to this workshop',
       );
     }
     await this.assertVehicleAccess(existing.vehicleId, user, ctx);
     return this.updateWorkOrderStatusHandler.execute(
-      new UpdateWorkOrderStatusCommand(id, dto.status, dto.mileageOut),
+      new UpdateWorkOrderStatusCommand(
+        id,
+        workshopId,
+        dto.status,
+        dto.mileageOut,
+      ),
     );
   }
 
@@ -405,15 +489,16 @@ export class MaintenanceController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    const workshopId = this.requireWorkshopId(ctx);
     const existing = await this.getWorkOrderHandler.execute(id);
-    if (ctx.type === 'WORKSHOP' && existing.workshopId !== ctx.workshopId) {
+    if (existing.workshopId !== workshopId) {
       throw new ForbiddenException(
         'Work order does not belong to this workshop',
       );
     }
     await this.assertVehicleAccess(existing.vehicleId, user, ctx);
     return this.addWorkOrderItemHandler.execute(
-      new AddWorkOrderItemCommand(id, dto),
+      new AddWorkOrderItemCommand(id, workshopId, dto),
     );
   }
 
@@ -442,6 +527,7 @@ export class MaintenanceController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    const workshopId = this.requireWorkshopId(ctx);
     const existing = await this.prisma.estimate.findUnique({
       where: { id },
       select: { workshopId: true, vehicleId: true },
@@ -449,12 +535,12 @@ export class MaintenanceController {
     if (!existing) {
       throw new NotFoundException('Estimate', id);
     }
-    if (ctx.type === 'WORKSHOP' && existing.workshopId !== ctx.workshopId) {
+    if (existing.workshopId !== workshopId) {
       throw new ForbiddenException('Estimate does not belong to this workshop');
     }
     await this.assertVehicleAccess(existing.vehicleId, user, ctx);
     return this.updateEstimateStatusHandler.execute(
-      new UpdateEstimateStatusCommand(id, dto.status),
+      new UpdateEstimateStatusCommand(id, workshopId, dto.status),
     );
   }
 

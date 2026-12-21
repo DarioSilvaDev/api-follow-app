@@ -220,3 +220,365 @@ describe('WorkshopOnlyGuard — D-024 A2 behavior matrix', () => {
     expect(guard.canActivate(ctx)).toBe(true);
   });
 });
+
+// ──────────────────────────────────────────────────────────
+// F-01 / P0-01 (CRÍTICO) — listados de mantenimiento con scope default-deny
+// ──────────────────────────────────────────────────────────
+
+/**
+ * Regresión de la fuga cross-tenant (plan 08, P0-01):
+ *
+ * Antes del fix, en DEALERSHIP/PLATFORM el `ConditionalPermissionsGuard` no
+ * exigía nada y el controlador no aplicaba scope: sin `workshopId` el handler
+ * consultaba con `where = {}` y devolvía datos de todos los talleres.
+ *
+ * Matriz: 4 contextos × 2 endpoints (appointments / work-orders).
+ * El handler sólo puede ejecutarse con un scope probado (workshopId del
+ * contexto, vehicleId con acceso, o plataforma autorizada).
+ *
+ * E2E pendiente (requiere DB real, plan 08 Anexo B): taller A + taller B +
+ * miembro de concesionaria; el miembro no ve filas de A/B; el owner personal
+ * sigue viendo su vehículo. Acá se cubre el mismo contrato a nivel unitario.
+ */
+describe('MaintenanceController — F-01/P0-01: listados con scope default-deny', () => {
+  const user = { id: 'user-1', email: 'user@test.com' };
+
+  const personalCtx = { type: 'PERSONAL', userId: user.id };
+  const workshopCtx = {
+    type: 'WORKSHOP',
+    userId: user.id,
+    workshopId: 'workshop-A',
+    memberId: 'member-A',
+    roleId: 'role-A',
+  };
+  const dealershipCtx = {
+    type: 'DEALERSHIP',
+    userId: user.id,
+    dealershipId: 'dealership-C',
+    memberId: 'member-C',
+    roleId: 'role-C',
+  };
+  const platformCtx = { type: 'PLATFORM', userId: user.id };
+
+  interface Harness {
+    controller: MaintenanceController;
+    vehicleAccess: {
+      assertVehicleAccess: jest.Mock;
+      assertOwnershipOrSharedAccess: jest.Mock;
+    };
+    permissionResolver: { resolve: jest.Mock };
+    listAppointments: jest.Mock;
+    listWorkOrders: jest.Mock;
+  }
+
+  function makeHarness(): Harness {
+    const vehicleAccess = {
+      assertVehicleAccess: jest.fn().mockResolvedValue(undefined),
+      assertOwnershipOrSharedAccess: jest.fn().mockResolvedValue(undefined),
+    };
+    const permissionResolver = {
+      resolve: jest.fn().mockResolvedValue({
+        systemRoles: [],
+        permissions: new Set<string>(),
+      }),
+    };
+    const listAppointments = jest
+      .fn()
+      .mockResolvedValue({ data: [], meta: {} });
+    const listWorkOrders = jest.fn().mockResolvedValue({ data: [], meta: {} });
+    const noop = {} as never;
+
+    const controller = new MaintenanceController(
+      noop, // prisma
+      vehicleAccess as never,
+      permissionResolver as never,
+      noop, // createAppointmentHandler
+      noop, // updateAppointmentHandler
+      noop, // cancelAppointmentHandler
+      noop, // createWorkOrderHandler
+      noop, // updateWorkOrderStatusHandler
+      noop, // addWorkOrderItemHandler
+      noop, // createServiceRecordHandler
+      noop, // createEstimateHandler
+      noop, // getAppointmentHandler
+      { execute: listAppointments } as never, // listAppointmentsHandler
+      noop, // getWorkOrderHandler
+      { execute: listWorkOrders } as never, // listWorkOrdersHandler
+      noop, // getVehicleServiceHistoryHandler
+      noop, // updateEstimateStatusHandler
+      noop, // convertEstimateHandler
+      noop, // estimateGateService
+    );
+
+    return {
+      controller,
+      vehicleAccess,
+      permissionResolver,
+      listAppointments,
+      listWorkOrders,
+    };
+  }
+
+  const endpoints = [
+    {
+      name: 'GET /maintenance/appointments',
+      call: (
+        controller: MaintenanceController,
+        ctx: unknown,
+        workshopId?: string,
+        vehicleId?: string,
+      ) => controller.listAppointments(ctx as never, user as never, workshopId, vehicleId),
+      handler: (harness: Harness) => harness.listAppointments,
+    },
+    {
+      name: 'GET /maintenance/work-orders',
+      call: (
+        controller: MaintenanceController,
+        ctx: unknown,
+        workshopId?: string,
+        vehicleId?: string,
+      ) => controller.listWorkOrders(ctx as never, user as never, workshopId, vehicleId),
+      handler: (harness: Harness) => harness.listWorkOrders,
+    },
+  ] as const;
+
+  // ── PERSONAL ──────────────────────────────────────────────
+
+  it.each(endpoints)(
+    '$name PERSONAL sin vehicleId → 403 y handler no ejecutado',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      await expect(call(harness.controller, personalCtx)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(handler(harness)).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(endpoints)(
+    '$name PERSONAL con workshopId → 403',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      await expect(
+        call(harness.controller, personalCtx, 'workshop-A', 'vehicle-1'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(handler(harness)).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(endpoints)(
+    '$name PERSONAL con vehicleId propio → valida acceso y ejecuta con vehicleId',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      await call(harness.controller, personalCtx, undefined, 'vehicle-1');
+
+      expect(harness.vehicleAccess.assertVehicleAccess).toHaveBeenCalledWith({
+        vehicleId: 'vehicle-1',
+        user,
+        context: personalCtx,
+      });
+      expect(handler(harness)).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workshopId: undefined,
+          vehicleId: 'vehicle-1',
+        }),
+      );
+    },
+  );
+
+  // ── WORKSHOP ─────────────────────────────────────────────
+
+  it.each(endpoints)(
+    '$name WORKSHOP sin workshopId en query → ejecuta con el workshopId del contexto',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      await call(harness.controller, workshopCtx);
+
+      expect(handler(harness)).toHaveBeenCalledWith(
+        expect.objectContaining({ workshopId: 'workshop-A' }),
+      );
+    },
+  );
+
+  it.each(endpoints)(
+    '$name WORKSHOP con workshopId de otro taller → 403',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      await expect(
+        call(harness.controller, workshopCtx, 'workshop-B'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(handler(harness)).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(endpoints)(
+    '$name WORKSHOP con workshopId propio → ejecuta acotado',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      await call(harness.controller, workshopCtx, 'workshop-A');
+
+      expect(handler(harness)).toHaveBeenCalledWith(
+        expect.objectContaining({ workshopId: 'workshop-A' }),
+      );
+    },
+  );
+
+  // ── DEALERSHIP (regresión crítica: antes llegaba where = {}) ──
+
+  it.each(endpoints)(
+    '$name DEALERSHIP sin vehicleId → 403 y handler no ejecutado',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      await expect(call(harness.controller, dealershipCtx)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(handler(harness)).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(endpoints)(
+    '$name DEALERSHIP con vehicleId y acceso compartido/titular → ejecuta acotado al vehículo',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      await call(harness.controller, dealershipCtx, undefined, 'vehicle-2');
+
+      expect(
+        harness.vehicleAccess.assertOwnershipOrSharedAccess,
+      ).toHaveBeenCalledWith({
+        vehicleId: 'vehicle-2',
+        user,
+        context: dealershipCtx,
+      });
+      expect(handler(harness)).toHaveBeenCalledWith(
+        expect.objectContaining({ vehicleId: 'vehicle-2' }),
+      );
+    },
+  );
+
+  it.each(endpoints)(
+    '$name DEALERSHIP con vehicleId sin acceso → 403 y handler no ejecutado',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      harness.vehicleAccess.assertOwnershipOrSharedAccess.mockRejectedValueOnce(
+        new ForbiddenException('You do not have access to this vehicle'),
+      );
+
+      await expect(
+        call(harness.controller, dealershipCtx, undefined, 'vehicle-2'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(handler(harness)).not.toHaveBeenCalled();
+    },
+  );
+
+  // ── PLATFORM ────────────────────────────────────────────
+
+  it.each(endpoints)(
+    '$name PLATFORM sin super_admin ni permiso admin → 403',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      await expect(call(harness.controller, platformCtx)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(handler(harness)).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(endpoints)(
+    '$name PLATFORM con solo admin.dashboard → 403 (no alcanza)',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      harness.permissionResolver.resolve.mockResolvedValueOnce({
+        systemRoles: [],
+        permissions: new Set(['admin.dashboard']),
+      });
+
+      await expect(call(harness.controller, platformCtx)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(handler(harness)).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(endpoints)(
+    '$name PLATFORM super_admin → ejecuta',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      harness.permissionResolver.resolve.mockResolvedValueOnce({
+        systemRoles: ['super_admin'],
+        permissions: new Set<string>(),
+      });
+
+      await call(harness.controller, platformCtx);
+
+      expect(harness.permissionResolver.resolve).toHaveBeenCalledWith(
+        user.id,
+        {},
+      );
+      expect(handler(harness)).toHaveBeenCalled();
+    },
+  );
+
+  it.each(endpoints)(
+    '$name PLATFORM con admin.maintenance.list → ejecuta',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      harness.permissionResolver.resolve.mockResolvedValueOnce({
+        systemRoles: [],
+        permissions: new Set(['admin.maintenance.list']),
+      });
+
+      await call(harness.controller, platformCtx);
+
+      expect(handler(harness)).toHaveBeenCalled();
+    },
+  );
+
+  // ── Simulación multi-tenant A / B / concesionaria / personal ──
+
+  it.each(endpoints)(
+    '$name multi-tenant: taller A, taller B, concesionaria y owner personal no comparten scope',
+    async ({ call, handler }) => {
+      const harness = makeHarness();
+      const handlerMock = handler(harness);
+
+      const workshopB = {
+        type: 'WORKSHOP',
+        userId: user.id,
+        workshopId: 'workshop-B',
+        memberId: 'member-B',
+        roleId: 'role-B',
+      };
+
+      // Taller A: sólo puede acotar a A.
+      await call(harness.controller, workshopCtx);
+      expect(handlerMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ workshopId: 'workshop-A' }),
+      );
+
+      // Taller B: sólo puede acotar a B (nunca hereda A).
+      await call(harness.controller, workshopB);
+      expect(handlerMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ workshopId: 'workshop-B' }),
+      );
+
+      // Concesionaria sin vehicleId: no ve ni A ni B → 403, sin nueva llamada.
+      const callsBeforeDealership = handlerMock.mock.calls.length;
+      await expect(call(harness.controller, dealershipCtx)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(handlerMock).toHaveBeenCalledTimes(callsBeforeDealership);
+
+      // Concesionaria con vehicleId: acotada al vehículo con acceso.
+      await call(harness.controller, dealershipCtx, undefined, 'vehicle-2');
+      expect(handlerMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ vehicleId: 'vehicle-2' }),
+      );
+
+      // Owner personal: acotado a su propio vehículo.
+      await call(harness.controller, personalCtx, undefined, 'vehicle-3');
+      expect(handlerMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ vehicleId: 'vehicle-3' }),
+      );
+    },
+  );
+});

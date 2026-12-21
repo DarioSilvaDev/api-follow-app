@@ -738,6 +738,14 @@ const permissions = [
   },
   {
     module: 'admin',
+    resource: 'maintenance',
+    action: 'list',
+    code: 'admin.maintenance.list',
+    description:
+      'List maintenance records (appointments, work orders) across all workshops',
+  },
+  {
+    module: 'admin',
     resource: 'emails',
     action: 'list',
     code: 'admin.emails.list',
@@ -962,6 +970,7 @@ const systemRolePermissions: Record<SystemRoleType, string[]> = {
     'admin.dealerships.update',
     'admin.dealerships.members',
     'admin.dashboard',
+    'admin.maintenance.list',
     'admin.vehicle-catalog.brands.list',
     'admin.vehicle-catalog.brands.read',
     'admin.vehicle-catalog.models.list',
