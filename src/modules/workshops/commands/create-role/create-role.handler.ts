@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../../../common/database/prisma.service';
-import { PermissionCache } from '../../../../common/cache/permission-cache';
+import { RoleCacheInvalidator } from '../../../../common/authorization/role-cache-invalidator.service';
 import {
   assertAllPermissionCodesResolved,
   assertWorkshopAssignablePermissions,
@@ -19,7 +19,7 @@ import { CreateRoleCommand } from './create-role.command';
 export class CreateRoleHandler {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly permissionCache: PermissionCache,
+    private readonly roleCacheInvalidator: RoleCacheInvalidator,
     private readonly audit: WorkshopAuditService,
   ) {}
 
@@ -97,7 +97,11 @@ export class CreateRoleHandler {
       return created;
     });
 
-    this.permissionCache.clear();
+    // R7: revocar solo la caché de los miembros del rol creado, no la global.
+    await this.roleCacheInvalidator.invalidateWorkshopRole(
+      role.id,
+      command.workshopId,
+    );
     return role;
   }
 }
