@@ -561,11 +561,12 @@ export class AdministrationController {
   @UseGuards(PermissionsGuard)
   @Permissions('admin.workshops.branches')
   async setBusinessHours(
+    @Param('id') workshopId: string,
     @Param('branchId') branchId: string,
     @Body() dto: SetBusinessHoursDto,
   ) {
     return this.setBusinessHoursHandler.execute(
-      new SetBusinessHoursCommand(branchId, dto),
+      new SetBusinessHoursCommand(workshopId, branchId, dto),
     );
   }
 

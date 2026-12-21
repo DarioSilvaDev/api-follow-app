@@ -258,11 +258,19 @@ export class WorkshopsController {
   @UseGuards(WorkshopGuard, PermissionsGuard)
   @Permissions('workshop.hours.set')
   async setBusinessHours(
+    @Param('id') workshopId: string,
     @Param('branchId') branchId: string,
     @Body() dto: SetBusinessHoursDto,
+    @ActiveContext() ctx?: CurrentContext,
   ) {
+    // Tenant efectivo: el contexto WORKSHOP si existe, si no `:id`
+    // (WorkshopGuard valida la membresía con el mismo criterio).
+    const tenantWorkshopId =
+      ctx?.type === 'WORKSHOP'
+        ? this.effectiveWorkshopId(workshopId, ctx)
+        : workshopId;
     return this.setBusinessHoursHandler.execute(
-      new SetBusinessHoursCommand(branchId, dto),
+      new SetBusinessHoursCommand(tenantWorkshopId, branchId, dto),
     );
   }
 

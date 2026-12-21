@@ -7,8 +7,10 @@ export class SetBusinessHoursHandler {
   constructor(private readonly prisma: PrismaService) {}
 
   async execute(command: SetBusinessHoursCommand) {
-    const branch = await this.prisma.workshopBranch.findUnique({
-      where: { id: command.branchId },
+    // Scope de plataforma: `:id` de la ruta fija el taller; igual se valida
+    // para no escribir la sucursal de otro taller bajo un path incorrecto.
+    const branch = await this.prisma.workshopBranch.findFirst({
+      where: { id: command.branchId, workshopId: command.workshopId },
     });
     if (!branch) {
       throw new NotFoundException('WorkshopBranch', command.branchId);

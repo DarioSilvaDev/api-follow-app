@@ -2,10 +2,11 @@
 // handlers que usan StorageR2Service) — patrón del resto de specs del repo.
 jest.mock('uuid', () => ({ v4: () => 'test-uuid' }));
 
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 
 import { WorkshopsController } from './workshops.controller';
+import { SetBusinessHoursHandler } from '../commands/set-business-hours/set-business-hours.handler';
 import { PERMISSIONS_KEY } from '../../../common/decorators/permissions.decorator';
 import { ContextGuard } from '../../../common/context/guards/context.guard';
 import { WorkshopGuard } from '../../../common/guards/workshop.guard';
@@ -110,9 +111,85 @@ describe('WorkshopsController — protected workshop reads', () => {
     const controller = Object.create(WorkshopsController.prototype);
     controller.getMembersHandler = handler;
 
-    await expect(
-      controller.getMembers('w-2', workshopCtx),
-    ).rejects.toThrow(ForbiddenException);
+    await expect(controller.getMembers('w-2', workshopCtx)).rejects.toThrow(
+      ForbiddenException,
+    );
     expect(handler.execute).not.toHaveBeenCalled();
+  });
+
+  describe('setBusinessHours', () => {
+    const dto = {
+      hours: [{ weekday: 1, opensAt: '09:00', closesAt: '18:00' }],
+    };
+    const workshopCtx = {
+      type: 'WORKSHOP',
+      userId: 'u-1',
+      workshopId: 'w-a',
+      memberId: 'm-1',
+      roleId: 'r-1',
+    } as const;
+
+    function buildController() {
+      const branches = [
+        { id: 'b-a', workshopId: 'w-a' },
+        { id: 'b-b', workshopId: 'w-b' },
+      ];
+      const prisma = {
+        workshopBranch: {
+          findFirst: jest.fn(
+            ({ where }: { where: { id: string; workshopId: string } }) =>
+              Promise.resolve(
+                branches.find(
+                  (b) =>
+                    b.id === where.id && b.workshopId === where.workshopId,
+                ) ?? null,
+              ),
+          ),
+        },
+        businessHour: {
+          deleteMany: jest.fn(),
+          createMany: jest.fn(),
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+      };
+      const controller = Object.create(WorkshopsController.prototype);
+      controller.setBusinessHoursHandler = new SetBusinessHoursHandler(
+        prisma as never,
+      );
+      return { controller, prisma };
+    }
+
+    it('WORKSHOP A + sucursal de B → 404 sin borrar horarios', async () => {
+      const { controller, prisma } = buildController();
+
+      await expect(
+        controller.setBusinessHours('w-a', 'b-b', dto, workshopCtx),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.businessHour.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('WORKSHOP A con params.id B → 403 sin ejecutar el handler', async () => {
+      const handler = { execute: jest.fn() };
+      const controller = Object.create(WorkshopsController.prototype);
+      controller.setBusinessHoursHandler = handler;
+
+      await expect(
+        controller.setBusinessHours('w-b', 'b-a', dto, workshopCtx),
+      ).rejects.toThrow(ForbiddenException);
+      expect(handler.execute).not.toHaveBeenCalled();
+    });
+
+    it('WORKSHOP A + sucursal de A → reemplaza horarios', async () => {
+      const { controller, prisma } = buildController();
+
+      await controller.setBusinessHours('w-a', 'b-a', dto, workshopCtx);
+
+      expect(prisma.workshopBranch.findFirst).toHaveBeenCalledWith({
+        where: { id: 'b-a', workshopId: 'w-a' },
+      });
+      expect(prisma.businessHour.deleteMany).toHaveBeenCalledWith({
+        where: { branchId: 'b-a' },
+      });
+    });
   });
 });
