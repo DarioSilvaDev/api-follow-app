@@ -40,7 +40,8 @@ describe('ListWorkshopsHandler — workshop visibility (Security Review #9)', ()
 
     expect(result.data).toEqual([{ id: 'w1' }]);
     const findManyArg = prismaMock.workshop.findMany.mock.calls[0][0];
-    expect(findManyArg.where).toBeUndefined();
+    // P0-03 (F-16): los talleres soft-deleted nunca se listan.
+    expect(findManyArg.where).toEqual({ deletedAt: null });
   });
 
   it('allows an active member to list only its own workshops (membership filter)', async () => {
@@ -56,6 +57,7 @@ describe('ListWorkshopsHandler — workshop visibility (Security Review #9)', ()
     expect(prismaMock.workshop.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
+          deletedAt: null,
           members: {
             some: { userId: 'u1', status: MemberStatus.active },
           },
@@ -85,6 +87,7 @@ describe('ListWorkshopsHandler — workshop visibility (Security Review #9)', ()
     // Super admin does not hit membership nor requires active-membership filter
     expect(prismaMock.workshopMember.findFirst).not.toHaveBeenCalled();
     const findManyArg = prismaMock.workshop.findMany.mock.calls[0][0];
-    expect(findManyArg.where).toBeUndefined();
+    // P0-03 (F-16): incluso para super admin se excluyen los borrados.
+    expect(findManyArg.where).toEqual({ deletedAt: null });
   });
 });

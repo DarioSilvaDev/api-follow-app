@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { MemberStatus } from '@prisma/client';
 import { GetWorkshopHandler } from './get-workshop.handler';
+import { NotFoundException } from '../../../../common/exceptions/not-found.exception';
 
 describe('GetWorkshopHandler — workshop detail visibility (Security Review #9)', () => {
   let handler: GetWorkshopHandler;
@@ -74,5 +75,17 @@ describe('GetWorkshopHandler — workshop detail visibility (Security Review #9)
 
     expect(result).toEqual({ id: 'w1', branches: [] });
     expect(prismaMock.workshopMember.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('P0-03 (F-16): un taller soft-deleted responde 404', async () => {
+    prismaMock.workshop.findUnique.mockResolvedValue({
+      id: 'w1',
+      deletedAt: new Date(),
+      branches: [],
+    });
+
+    await expect(handler.execute('w1')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 });

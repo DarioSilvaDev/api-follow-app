@@ -7,6 +7,8 @@ import {
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedUser } from '../types/auth.types';
 import { CurrentContext } from '../context/interfaces/current-context.interface';
+import { InvalidContextException } from '../exceptions/coded.exception';
+import { isWorkshopOperable } from '../context/utils/workshop-lifecycle';
 
 /**
  * WorkshopGuard — Verifica que el usuario sea miembro activo del taller.
@@ -41,12 +43,24 @@ export class WorkshopGuard implements CanActivate {
       where: {
         workshopId_userId: { workshopId, userId: user.id },
       },
+      include: {
+        workshop: {
+          select: { isActive: true, deletedAt: true, status: true },
+        },
+      },
     });
 
     if (!member || member.status !== 'active') {
       throw new ForbiddenException(
         'You are not an active member of this workshop',
       );
+    }
+
+    // P0-03 (F-03): un taller borrado/inactivo/no reclamado no opera aunque
+    // la membresía siga activa. ContextGuard ya lo valida cuando está montado;
+    // este chequeo cubre las rutas que solo usan WorkshopGuard.
+    if (!isWorkshopOperable(member.workshop)) {
+      throw new InvalidContextException('This workshop is not operable');
     }
 
     return true;

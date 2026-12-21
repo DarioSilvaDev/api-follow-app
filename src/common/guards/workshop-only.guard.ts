@@ -19,6 +19,12 @@ import { CurrentContext } from '../context/interfaces/current-context.interface'
  * Must run BEFORE PermissionsGuard in the guard chain so that the
  * super_admin bypass in PermissionsGuard cannot circumvent this check.
  *
+ * Lifecycle (P0-03): this guard does not query the DB. It relies on
+ * ContextGuard running first, which rejects WORKSHOP contexts whose workshop is
+ * soft-deleted, inactive, or `pending_claim`. All current usages are mounted on
+ * controllers with a class-level ContextGuard; if a route without ContextGuard
+ * needs this guard, add the lifecycle check there.
+ *
  * @see D-024 Amendment 2 — Maintenance writes are WORKSHOP-only
  */
 @Injectable()

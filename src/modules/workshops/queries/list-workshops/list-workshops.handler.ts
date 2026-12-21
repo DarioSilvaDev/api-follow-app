@@ -49,15 +49,19 @@ export class ListWorkshopsHandler {
     }
 
     // Super admins (and the admin module without a caller) see all workshops;
-    // regular members see only their own.
+    // regular members see only their own. Soft-deleted workshops are never
+    // listed (P0-03 / F-16). Inactive ones stay visible so the frontend can
+    // show their state; operating in them is blocked by ContextResolver /
+    // WorkshopGuard.
     const where =
       query.userId && !superAdmin
         ? {
+            deletedAt: null,
             members: {
               some: { userId: query.userId, status: MemberStatus.active },
             },
           }
-        : undefined;
+        : { deletedAt: null };
 
     const [workshops, total] = await Promise.all([
       this.prisma.workshop.findMany({

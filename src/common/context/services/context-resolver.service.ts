@@ -10,6 +10,7 @@ import {
   PlatformContext,
 } from '../interfaces/current-context.interface';
 import { InvalidContextException } from '../../exceptions/coded.exception';
+import { isWorkshopOperable } from '../utils/workshop-lifecycle';
 
 /**
  * ContextResolver — Resolves the active context from explicit headers.
@@ -96,10 +97,17 @@ export class ContextResolver {
       },
       include: {
         role: true,
+        workshop: {
+          select: { isActive: true, deletedAt: true, status: true },
+        },
       },
     });
 
-    if (!member || member.status !== 'active') {
+    if (
+      !member ||
+      member.status !== 'active' ||
+      !isWorkshopOperable(member.workshop)
+    ) {
       throw new InvalidContextException();
     }
 

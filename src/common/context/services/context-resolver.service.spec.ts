@@ -136,6 +136,7 @@ describe('ContextResolver', () => {
       status: 'active',
       roleId: 'role-1',
       role: { code: 'mechanic', name: 'Mechanic' },
+      workshop: { isActive: true, deletedAt: null, status: 'active' },
     });
     const result = await resolver.resolve(
       mockUser,
@@ -152,6 +153,39 @@ describe('ContextResolver', () => {
       roleId: 'role-1',
     });
   });
+
+  // ─── WORKSHOP lifecycle (P0-03 / F-03) ───
+  it.each([
+    ['isActive=false', { isActive: false, deletedAt: null, status: 'active' }],
+    [
+      'soft-deleted',
+      { isActive: false, deletedAt: new Date(), status: 'active' },
+    ],
+    [
+      'pending_claim',
+      { isActive: true, deletedAt: null, status: 'pending_claim' },
+    ],
+  ])(
+    'should throw InvalidContextException when workshop is %s',
+    async (_label, workshop) => {
+      prismaMock.workshopMember.findUnique.mockResolvedValue({
+        id: 'member-1',
+        status: 'active',
+        roleId: 'role-1',
+        role: { code: 'mechanic', name: 'Mechanic' },
+        workshop,
+      });
+      await expect(
+        resolver.resolve(
+          mockUser,
+          makeRequest({
+            'x-context-type': 'WORKSHOP',
+            'x-context-id': 'workshop-1',
+          }),
+        ),
+      ).rejects.toThrow(InvalidContextException);
+    },
+  );
 
   // ─── DEALERSHIP (Fase 1a consignación, D-TL-12) ───
   it('should throw InvalidContextException when DEALERSHIP has no X-Context-Id', async () => {

@@ -43,7 +43,10 @@ export class GetWorkshopHandler {
       },
     });
 
-    if (!workshop) throw new NotFoundException('Workshop', id);
+    // P0-03 (F-16): un taller soft-deleted no es visible (404), ni para
+    // super_admin, igual que cualquier recurso inexistente.
+    if (!workshop || workshop.deletedAt)
+      throw new NotFoundException('Workshop', id);
     return workshop;
   }
 
