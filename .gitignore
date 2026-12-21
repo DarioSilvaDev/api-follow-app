@@ -1,4 +1,7 @@
 staging.md
+#docs
+docs/appointments/drafts/
+
 # compiled output
 /dist
 /node_modules
