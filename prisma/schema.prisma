@@ -275,6 +275,7 @@ model WorkshopBranch {
   workshop       Workshop                @relation(fields: [workshopId], references: [id], onDelete: Cascade)
   members        WorkshopMember[]
 
+  @@unique([id, workshopId])
   @@index([workshopId])
   @@map("workshop_branches")
 }
@@ -805,6 +806,7 @@ model VehicleMileage {
   @@index([vehicleId, mileage])
   @@index([recordedByDealershipId])
   @@index([recordedByDealershipMemberId])
+  @@index([recordedByWorkshopMemberId])
   @@map("vehicle_mileages")
 }
 
@@ -1009,13 +1011,14 @@ model Appointment {
   createdAt            DateTime          @default(now()) @map("created_at")
   updatedAt            DateTime          @updatedAt @map("updated_at")
   assignedTo           WorkshopMember?   @relation(fields: [assignedToMemberId], references: [id])
-  branch               WorkshopBranch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  branch               WorkshopBranch    @relation(fields: [branchId, workshopId], references: [id, workshopId], onDelete: Cascade)
   customer             User              @relation(fields: [customerId], references: [id], onDelete: Cascade)
   vehicle              Vehicle           @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
   workshop             Workshop          @relation(fields: [workshopId], references: [id], onDelete: Cascade)
   careEpisodes         CareEpisode[]
   workOrders           WorkOrder[]
 
+  @@unique([id, workshopId])
   @@index([vehicleId])
   @@index([workshopId])
   @@index([branchId])
@@ -1060,8 +1063,8 @@ model CareEpisode {
   closedByMemberId           String?                  @map("closed_by_member_id") @db.Uuid
   workshopName               String?                  @map("workshop_name") @db.VarChar(150)
   attachments                CareEpisodeAttachment[]
-  appointment                Appointment?             @relation(fields: [appointmentId], references: [id])
-  branch                     WorkshopBranch?          @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  appointment                Appointment?             @relation(fields: [appointmentId, workshopId], references: [id, workshopId], onDelete: NoAction)
+  branch                     WorkshopBranch?          @relation(fields: [branchId, workshopId], references: [id, workshopId], onDelete: Restrict)
   createdByMember            WorkshopMember?          @relation(fields: [createdByMemberId], references: [id], onDelete: Restrict)
   createdByUser              User?                    @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
   vehicle                    Vehicle                  @relation(fields: [vehicleId], references: [id])
@@ -1075,6 +1078,7 @@ model CareEpisode {
   workOrders                 WorkOrder[]
   claimInvites               VehicleClaimInvite[]
 
+  @@unique([id, workshopId])
   @@index([vehicleId, createdAt])
   @@index([workshopId, createdAt])
   @@index([status])
@@ -1132,14 +1136,15 @@ model WorkOrder {
   estimates          Estimate[]
   serviceRecords     ServiceRecord[]
   items              WorkOrderItem[]
-  appointment        Appointment?      @relation(fields: [appointmentId], references: [id])
+  appointment        Appointment?      @relation(fields: [appointmentId, workshopId], references: [id, workshopId], onDelete: NoAction)
   assignedTo         WorkshopMember?   @relation(fields: [assignedToMemberId], references: [id])
-  branch             WorkshopBranch    @relation(fields: [branchId], references: [id])
+  branch             WorkshopBranch    @relation(fields: [branchId, workshopId], references: [id, workshopId])
   careEpisode        CareEpisode?      @relation(fields: [careEpisodeId], references: [id], onDelete: Restrict)
   customer           User              @relation(fields: [customerId], references: [id])
   vehicle            Vehicle           @relation(fields: [vehicleId], references: [id])
   workshop           Workshop          @relation(fields: [workshopId], references: [id])
 
+  @@unique([id, workshopId])
   @@index([number])
   @@index([vehicleId])
   @@index([workshopId])
@@ -1182,9 +1187,10 @@ model ServiceRecord {
   careEpisode         CareEpisode?    @relation(fields: [careEpisodeId], references: [id], onDelete: Restrict)
   performedBy         WorkshopMember? @relation(fields: [performedByMemberId], references: [id])
   vehicle             Vehicle         @relation(fields: [vehicleId], references: [id])
-  workOrder           WorkOrder?      @relation(fields: [workOrderId], references: [id])
+  workOrder           WorkOrder?      @relation(fields: [workOrderId, workshopId], references: [id, workshopId], onDelete: NoAction)
   workshop            Workshop        @relation(fields: [workshopId], references: [id])
 
+  @@unique([id, workshopId])
   @@index([vehicleId])
   @@index([workOrderId])
   @@index([workshopId])
@@ -1214,13 +1220,14 @@ model Estimate {
   careEpisodeId String?        @map("care_episode_id") @db.Uuid
   decisions     EstimateDecision[]
   items         EstimateItem[]
-  branch        WorkshopBranch @relation(fields: [branchId], references: [id])
+  branch        WorkshopBranch @relation(fields: [branchId, workshopId], references: [id, workshopId])
   careEpisode   CareEpisode?   @relation(fields: [careEpisodeId], references: [id], onDelete: Restrict)
   customer      User           @relation(fields: [customerId], references: [id])
   vehicle       Vehicle        @relation(fields: [vehicleId], references: [id])
-  workOrder     WorkOrder?     @relation(fields: [workOrderId], references: [id])
+  workOrder     WorkOrder?     @relation(fields: [workOrderId, workshopId], references: [id, workshopId], onDelete: NoAction)
   workshop      Workshop       @relation(fields: [workshopId], references: [id])
 
+  @@unique([id, workshopId])
   @@index([number])
   @@index([vehicleId])
   @@index([workshopId])
