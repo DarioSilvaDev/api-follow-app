@@ -24,7 +24,11 @@ import { JwtAuthGuard } from '../../auth/strategies/jwt-auth.guard';
 import { ContextGuard } from '../../../common/context/guards/context.guard';
 import { ActiveContext } from '../../../common/context/decorators/current-context.decorator';
 import type { CurrentContext } from '../../../common/context/interfaces/current-context.interface';
-import { VehicleAccessService } from '../../../common/authorization/vehicle-access.service';
+import {
+  VehicleAccessService,
+  VEHICLE_PERMISSION_CODES,
+  VehiclePermissionCode,
+} from '../../../common/authorization/vehicle-access.service';
 import { Permissions } from '../../../common/decorators/permissions.decorator';
 import { ConditionalPermissions } from '../../../common/decorators/conditional-permissions.decorator';
 import { ConditionalPermissionsGuard } from '../../../common/guards/conditional-permissions.guard';
@@ -146,19 +150,49 @@ export class VehiclesController {
   ) {}
 
   /**
-   * Strict-mode vehicle access check for /vehicles/* routes.
-   * Ownership / VehicleAccess / DEALERSHIP titular (FIX-B1) / super_admin —
-   * no workshop membership.
+   * P0-05 (F-06): lectura de vehículo (detalle/historial/fotos/documentos).
+   * Si el caller tiene un `VehicleAccess` vigente se exige `vehicle.read`;
+   * el owner activo y `super_admin` hacen bypass dentro del servicio. Sin
+   * fila de acceso se conserva la autorización previa (concesionaria titular,
+   * workshop, etc.).
    */
-  private assertVehicleAccess(
+  private assertVehicleReadAccess(
     vehicleId: string,
     user: AuthenticatedUser,
     context?: CurrentContext,
   ): Promise<void> {
-    return this.vehicleAccessService.assertOwnershipOrSharedAccess({
+    return this.vehicleAccessService.assertVehiclePermission({
       vehicleId,
       user,
-      context,
+      code: VEHICLE_PERMISSION_CODES.READ,
+      fallback: () =>
+        this.vehicleAccessService.assertOwnershipOrSharedAccess({
+          vehicleId,
+          user,
+          context,
+        }),
+    });
+  }
+
+  /**
+   * P0-05 (F-06): escritura de media (fotos/documentos). Si el caller tiene un
+   * `VehicleAccess` vigente se exige el permiso del recurso
+   * (`vehicle.photos.write` | `vehicle.documents.write`); el owner activo y
+   * `super_admin` hacen bypass. Sin fila de acceso se mantiene la regla
+   * previa (owner personal / concesionaria titular / super_admin).
+   */
+  private assertVehicleMediaWriteAccess(
+    vehicleId: string,
+    user: AuthenticatedUser,
+    context: CurrentContext | undefined,
+    code: VehiclePermissionCode,
+  ): Promise<void> {
+    return this.vehicleAccessService.assertVehiclePermission({
+      vehicleId,
+      user,
+      code,
+      fallback: () =>
+        this.assertVehicleOwnedOrDealershipTitular(vehicleId, user, context),
     });
   }
 
@@ -372,9 +406,14 @@ export class VehiclesController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    // D-048 (F-013): writes are owner-only in MVP; shared access is read-only.
-    // D-133/D-149: la concesionaria titular administra la media (ver helper).
-    await this.assertVehicleOwnedOrDealershipTitular(id, user, ctx);
+    // D-048 (F-013) + P0-05 (F-06): la escritura compartida exige
+    // `vehicle.photos.write`; sin fila de acceso rige owner/concesionaria.
+    await this.assertVehicleMediaWriteAccess(
+      id,
+      user,
+      ctx,
+      VEHICLE_PERMISSION_CODES.PHOTOS_WRITE,
+    );
     const photo = await this.uploadPhotoHandler.execute(
       new UploadPhotoCommand(id, file, user.id),
     );
@@ -390,7 +429,7 @@ export class VehiclesController {
   ) {
     // FIX-B1 + Gap: el contexto se reenvía para que la rama DEALERSHIP (RB-04)
     // habilite la lectura de la concesionaria titular (antes 403 en exhibición).
-    await this.assertVehicleAccess(id, user, ctx);
+    await this.assertVehicleReadAccess(id, user, ctx);
     const photos = await this.listPhotosHandler.execute(id);
     if (signed === 'true') {
       return Promise.all(
@@ -413,7 +452,7 @@ export class VehiclesController {
     @Query('signed') signed?: string,
   ) {
     // FIX-B1 + Gap: lectura con contexto (misma regla que listPhotos).
-    await this.assertVehicleAccess(vehicleId, user, ctx);
+    await this.assertVehicleReadAccess(vehicleId, user, ctx);
     const photo = await this.getPhotoHandler.execute(vehicleId, photoId);
     if (signed === 'true') {
       return this.storage.getSignedUrlInfo(photo.key);
@@ -428,9 +467,14 @@ export class VehiclesController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    // D-048: writes are owner-only; shared access is read-only.
-    // D-133/D-149: la concesionaria titular administra la media (ver helper).
-    await this.assertVehicleOwnedOrDealershipTitular(id, user, ctx);
+    // D-048 + P0-05 (F-06): escritura de fotos gobernada por
+    // `vehicle.photos.write` cuando hay VehicleAccess vigente.
+    await this.assertVehicleMediaWriteAccess(
+      id,
+      user,
+      ctx,
+      VEHICLE_PERMISSION_CODES.PHOTOS_WRITE,
+    );
     return this.setPrimaryPhotoHandler.execute(
       new SetPrimaryPhotoCommand(id, photoId),
     );
@@ -443,9 +487,14 @@ export class VehiclesController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    // D-048: writes are owner-only; shared access is read-only.
-    // D-133/D-149: la concesionaria titular administra la media (ver helper).
-    await this.assertVehicleOwnedOrDealershipTitular(id, user, ctx);
+    // D-048 + P0-05 (F-06): escritura de fotos gobernada por
+    // `vehicle.photos.write` cuando hay VehicleAccess vigente.
+    await this.assertVehicleMediaWriteAccess(
+      id,
+      user,
+      ctx,
+      VEHICLE_PERMISSION_CODES.PHOTOS_WRITE,
+    );
     await this.deletePhotoHandler.execute(new DeletePhotoCommand(id, photoId));
   }
 
@@ -477,9 +526,14 @@ export class VehiclesController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    // D-048: writes are owner-only; shared access is read-only.
-    // D-133/D-149: la concesionaria titular administra la media (ver helper).
-    await this.assertVehicleOwnedOrDealershipTitular(id, user, ctx);
+    // D-048 + P0-05 (F-06): escritura de documentos gobernada por
+    // `vehicle.documents.write` cuando hay VehicleAccess vigente.
+    await this.assertVehicleMediaWriteAccess(
+      id,
+      user,
+      ctx,
+      VEHICLE_PERMISSION_CODES.DOCUMENTS_WRITE,
+    );
     const doc = await this.uploadDocumentHandler.execute(
       new UploadDocumentCommand(id, dto, file, user.id),
     );
@@ -494,7 +548,7 @@ export class VehiclesController {
     @Query('signed') signed?: string,
   ) {
     // FIX-B1 + Gap: lectura con contexto (misma regla que listPhotos).
-    await this.assertVehicleAccess(id, user, ctx);
+    await this.assertVehicleReadAccess(id, user, ctx);
     const docs = await this.listDocumentsHandler.execute(id);
     if (signed === 'true') {
       return Promise.all(
@@ -521,7 +575,7 @@ export class VehiclesController {
     @Query('signed') signed?: string,
   ) {
     // FIX-B1 + Gap: lectura con contexto (misma regla que listPhotos).
-    await this.assertVehicleAccess(vehicleId, user, ctx);
+    await this.assertVehicleReadAccess(vehicleId, user, ctx);
     const doc = await this.getDocumentHandler.execute(vehicleId, docId);
     if (signed === 'true') {
       return this.storage.getSignedUrlInfo(doc.key);
@@ -537,9 +591,14 @@ export class VehiclesController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    // D-048: writes are owner-only; shared access is read-only.
-    // D-133/D-149: la concesionaria titular administra la media (ver helper).
-    await this.assertVehicleOwnedOrDealershipTitular(id, user, ctx);
+    // D-048 + P0-05 (F-06): escritura de documentos gobernada por
+    // `vehicle.documents.write` cuando hay VehicleAccess vigente.
+    await this.assertVehicleMediaWriteAccess(
+      id,
+      user,
+      ctx,
+      VEHICLE_PERMISSION_CODES.DOCUMENTS_WRITE,
+    );
     return this.updateDocumentHandler.execute(
       new UpdateDocumentCommand(id, docId, dto),
     );
@@ -552,9 +611,14 @@ export class VehiclesController {
     @ActiveContext() ctx: CurrentContext,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    // D-048: writes are owner-only; shared access is read-only.
-    // D-133/D-149: la concesionaria titular administra la media (ver helper).
-    await this.assertVehicleOwnedOrDealershipTitular(id, user, ctx);
+    // D-048 + P0-05 (F-06): escritura de documentos gobernada por
+    // `vehicle.documents.write` cuando hay VehicleAccess vigente.
+    await this.assertVehicleMediaWriteAccess(
+      id,
+      user,
+      ctx,
+      VEHICLE_PERMISSION_CODES.DOCUMENTS_WRITE,
+    );
     await this.deleteDocumentHandler.execute(
       new DeleteDocumentCommand(id, docId),
     );
@@ -602,7 +666,7 @@ export class VehiclesController {
   ) {
     // FIX-B1: el contexto DEALERSHIP habilita la lectura de la concesionaria
     // titular (RB-04) en el detalle del vehículo en exhibición.
-    await this.assertVehicleAccess(id, user, ctx);
+    await this.assertVehicleReadAccess(id, user, ctx);
     // FIX-PII (§34): el caller se pasa al handler para aplicar la misma regla
     // de exposición de emails que el history (owner persona + super_admin).
     // Gap 1 — D-12: el contexto se pasa para calcular `capabilities`.
@@ -760,7 +824,7 @@ export class VehiclesController {
     // FIX-B1: la concesionaria titular puede ver el historial del vehículo en
     // exhibición (RB-04) — el timeline ya modela los tramos fromDealership/
     // toDealership (B3) sin PII de empleados (RB-08).
-    await this.assertVehicleAccess(id, user, ctx);
+    await this.assertVehicleReadAccess(id, user, ctx);
     // M-8: el mismo page/limit aplica a cada colección del timeline compuesto.
     return this.getVehicleHistoryHandler.execute(id, user, { page, limit });
   }

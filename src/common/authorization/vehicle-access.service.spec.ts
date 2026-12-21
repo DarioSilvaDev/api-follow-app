@@ -880,4 +880,238 @@ describe('VehicleAccessService', () => {
       ).resolves.toBe(false);
     });
   });
+
+  // ═══════════════════════════════════════════════════════════
+  // P0-05 (F-06) — contrato de VehicleAccessPermission
+  // ═══════════════════════════════════════════════════════════
+  describe('P0-05 (F-06) — VehicleAccess permission contract', () => {
+    const accessWith = (codes: string[]) => ({
+      id: 'acc-1',
+      permissions: codes.map((code) => ({ permission: { code } })),
+    });
+
+    const givenAccessRow = (codes: string[] | null) => {
+      prismaMock.vehicleOwnership.findFirst.mockResolvedValue(null);
+      prismaMock.systemRole.findUnique.mockResolvedValue(null);
+      prismaMock.vehicleAccess.findFirst.mockResolvedValue(
+        codes === null ? null : accessWith(codes),
+      );
+    };
+
+    describe('hasVehiclePermission', () => {
+      it('owner activo → true sin evaluar VehicleAccess (bypass)', async () => {
+        prismaMock.vehicleOwnership.findFirst.mockResolvedValue({
+          id: 'own-1',
+        });
+
+        await expect(
+          service.hasVehiclePermission('v1', 'user-1', 'vehicle.read'),
+        ).resolves.toBe(true);
+
+        expect(prismaMock.vehicleAccess.findFirst).not.toHaveBeenCalled();
+      });
+
+      it('super_admin → true (bypass)', async () => {
+        prismaMock.vehicleOwnership.findFirst.mockResolvedValue(null);
+        prismaMock.systemRole.findUnique.mockResolvedValue({ id: 'sa' });
+        prismaMock.systemRoleAssignment.findFirst.mockResolvedValue({
+          id: 'a1',
+        });
+
+        await expect(
+          service.hasVehiclePermission('v1', 'user-1', 'vehicle.photos.write'),
+        ).resolves.toBe(true);
+      });
+
+      it('VehicleAccess vigente con el permiso → true', async () => {
+        givenAccessRow(['vehicle.read']);
+
+        await expect(
+          service.hasVehiclePermission('v1', 'user-1', 'vehicle.read'),
+        ).resolves.toBe(true);
+      });
+
+      it('VehicleAccess vigente con solo vehicle.read → false para escritura', async () => {
+        givenAccessRow(['vehicle.read']);
+
+        await expect(
+          service.hasVehiclePermission('v1', 'user-1', 'vehicle.photos.write'),
+        ).resolves.toBe(false);
+      });
+
+      it('VehicleAccess vigente sin permisos → false', async () => {
+        givenAccessRow([]);
+
+        await expect(
+          service.hasVehiclePermission('v1', 'user-1', 'vehicle.read'),
+        ).resolves.toBe(false);
+      });
+
+      it('sin VehicleAccess vigente → false', async () => {
+        givenAccessRow(null);
+
+        await expect(
+          service.hasVehiclePermission('v1', 'user-1', 'vehicle.read'),
+        ).resolves.toBe(false);
+      });
+
+      it('solo considera accesos no revocados y no expirados', async () => {
+        jest.useFakeTimers();
+        jest.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+        givenAccessRow(['vehicle.read']);
+
+        try {
+          await service.hasVehiclePermission('v1', 'user-1', 'vehicle.read');
+
+          expect(prismaMock.vehicleAccess.findFirst).toHaveBeenCalledWith({
+            where: {
+              vehicleId: 'v1',
+              userId: 'user-1',
+              revokedAt: null,
+              OR: [
+                { expiresAt: null },
+                {
+                  expiresAt: {
+                    gt: new Date('2026-01-01T00:00:00.000Z'),
+                  },
+                },
+              ],
+            },
+            select: {
+              id: true,
+              permissions: {
+                select: { permission: { select: { code: true } } },
+              },
+            },
+          });
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+    });
+
+    describe('assertVehiclePermission', () => {
+      it('permiso presente → resuelve sin invocar el fallback', async () => {
+        givenAccessRow(['vehicle.read']);
+        const fallback = jest.fn().mockResolvedValue(undefined);
+
+        await expect(
+          service.assertVehiclePermission({
+            vehicleId: 'v1',
+            user: mockUser,
+            code: 'vehicle.read',
+            fallback,
+          }),
+        ).resolves.toBeUndefined();
+
+        expect(fallback).not.toHaveBeenCalled();
+      });
+
+      it('fila vigente SIN el permiso → 403 y NO cae al fallback', async () => {
+        givenAccessRow(['vehicle.read']);
+        const fallback = jest.fn().mockResolvedValue(undefined);
+
+        await expect(
+          service.assertVehiclePermission({
+            vehicleId: 'v1',
+            user: mockUser,
+            code: 'vehicle.photos.write',
+            fallback,
+          }),
+        ).rejects.toThrow(ForbiddenException);
+
+        expect(fallback).not.toHaveBeenCalled();
+      });
+
+      it('con vehicle.read no puede escribir fotos', async () => {
+        givenAccessRow(['vehicle.read']);
+
+        await expect(
+          service.assertVehiclePermission({
+            vehicleId: 'v1',
+            user: mockUser,
+            code: 'vehicle.photos.write',
+          }),
+        ).rejects.toThrow(ForbiddenException);
+      });
+
+      it('con vehicle.photos.write sí puede escribir fotos', async () => {
+        givenAccessRow(['vehicle.photos.write']);
+
+        await expect(
+          service.assertVehiclePermission({
+            vehicleId: 'v1',
+            user: mockUser,
+            code: 'vehicle.photos.write',
+          }),
+        ).resolves.toBeUndefined();
+      });
+
+      it('sin fila de acceso → delega en el fallback (otras vías)', async () => {
+        givenAccessRow(null);
+        const fallback = jest.fn().mockResolvedValue(undefined);
+
+        await expect(
+          service.assertVehiclePermission({
+            vehicleId: 'v1',
+            user: mockUser,
+            code: 'vehicle.read',
+            fallback,
+          }),
+        ).resolves.toBeUndefined();
+
+        expect(fallback).toHaveBeenCalledTimes(1);
+      });
+
+      it('sin fila de acceso y sin fallback → 403', async () => {
+        givenAccessRow(null);
+
+        await expect(
+          service.assertVehiclePermission({
+            vehicleId: 'v1',
+            user: mockUser,
+            code: 'vehicle.read',
+          }),
+        ).rejects.toThrow(ForbiddenException);
+      });
+
+      it('owner → resuelve por bypass (no afectado) sin fallback', async () => {
+        prismaMock.vehicleOwnership.findFirst.mockResolvedValue({
+          id: 'own-1',
+        });
+        const fallback = jest.fn().mockResolvedValue(undefined);
+
+        await expect(
+          service.assertVehiclePermission({
+            vehicleId: 'v1',
+            user: mockUser,
+            code: 'vehicle.photos.write',
+            fallback,
+          }),
+        ).resolves.toBeUndefined();
+
+        expect(fallback).not.toHaveBeenCalled();
+      });
+
+      it('super_admin → resuelve por bypass sin fallback', async () => {
+        prismaMock.vehicleOwnership.findFirst.mockResolvedValue(null);
+        prismaMock.systemRole.findUnique.mockResolvedValue({ id: 'sa' });
+        prismaMock.systemRoleAssignment.findFirst.mockResolvedValue({
+          id: 'a1',
+        });
+        const fallback = jest.fn().mockResolvedValue(undefined);
+
+        await expect(
+          service.assertVehiclePermission({
+            vehicleId: 'v1',
+            user: mockUser,
+            code: 'vehicle.documents.write',
+            fallback,
+          }),
+        ).resolves.toBeUndefined();
+
+        expect(fallback).not.toHaveBeenCalled();
+      });
+    });
+  });
 });

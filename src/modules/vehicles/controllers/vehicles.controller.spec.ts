@@ -81,6 +81,7 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
     assertOwnershipOrSharedAccess: jest.fn(),
     assertOwnership: jest.fn(),
     assertDealershipVehicleWrite: jest.fn(),
+    assertVehiclePermission: jest.fn(),
   };
 
   const uploadPhotoHandler = { execute: jest.fn() };
@@ -143,6 +144,13 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
     );
     vehicleAccessService.assertOwnership.mockResolvedValue(undefined);
     vehicleAccessService.assertDealershipVehicleWrite.mockResolvedValue(true);
+    // P0-05 (F-06): por defecto el contrato de permisos delega en el fallback,
+    // de modo que los tests previos siguen ejerciendo la autorización legacy.
+    vehicleAccessService.assertVehiclePermission.mockImplementation(
+      async ({ fallback }: { fallback?: () => Promise<void> }) => {
+        if (fallback) await fallback();
+      },
+    );
     storage.getSignedUrlInfo.mockResolvedValue({
       url: 'https://r2.example.com/signed',
       expiresAt: new Date(Date.now() + 3600 * 1000),
@@ -868,6 +876,188 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
         vehicleId,
         user: sharedUser,
         context: dealershipCtx,
+      });
+    });
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // P0-05 (F-06): contrato de VehicleAccessPermission aplicado a las rutas
+  // ═══════════════════════════════════════════════════════════
+
+  describe('P0-05 (F-06) — VehicleAccess permission contract on routes', () => {
+    const forbiddenError = new ForbiddenException(
+      'You do not have the required vehicle permission',
+    );
+
+    describe('read routes require vehicle.read', () => {
+      const readCases = [
+        {
+          label: 'GET :id (findOne)',
+          invoke: () => controller.findOne(vehicleId, sharedUser, personalCtx),
+        },
+        {
+          label: 'GET :id/history (getHistory)',
+          invoke: () =>
+            controller.getHistory(vehicleId, sharedUser, personalCtx),
+        },
+        {
+          label: 'GET :id/photos (listPhotos)',
+          invoke: () =>
+            controller.listPhotos(vehicleId, sharedUser, personalCtx),
+        },
+        {
+          label: 'GET :id/documents (listDocuments)',
+          invoke: () =>
+            controller.listDocuments(vehicleId, sharedUser, personalCtx),
+        },
+      ];
+
+      it.each(readCases)('$label → exige vehicle.read', async ({ invoke }) => {
+        stubHandler.execute.mockResolvedValue({ id: vehicleId });
+        listPhotosHandler.execute.mockResolvedValue([]);
+        listDocumentsHandler.execute.mockResolvedValue([]);
+
+        await invoke();
+
+        expect(
+          vehicleAccessService.assertVehiclePermission,
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({
+            vehicleId,
+            user: sharedUser,
+            code: 'vehicle.read',
+          }),
+        );
+      });
+
+      it('sin permiso → 403 y el handler NO se ejecuta', async () => {
+        vehicleAccessService.assertVehiclePermission.mockRejectedValue(
+          forbiddenError,
+        );
+
+        await expect(
+          controller.findOne(vehicleId, sharedUser, personalCtx),
+        ).rejects.toThrow(ForbiddenException);
+
+        expect(stubHandler.execute).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('media write routes require the resource write permission', () => {
+      const mediaWriteCases = [
+        {
+          label: 'POST :id/photos → vehicle.photos.write',
+          code: 'vehicle.photos.write',
+          invoke: () =>
+            controller.uploadPhoto(
+              vehicleId,
+              makeFile(),
+              personalCtx,
+              sharedUser,
+            ),
+          handlerMock: uploadPhotoHandler,
+        },
+        {
+          label: 'PATCH :id/photos/:photoId/primary → vehicle.photos.write',
+          code: 'vehicle.photos.write',
+          invoke: () =>
+            controller.setPrimaryPhoto(
+              vehicleId,
+              photoId,
+              personalCtx,
+              sharedUser,
+            ),
+          handlerMock: setPrimaryPhotoHandler,
+        },
+        {
+          label: 'DELETE :id/photos/:photoId → vehicle.photos.write',
+          code: 'vehicle.photos.write',
+          invoke: () =>
+            controller.deletePhoto(
+              vehicleId,
+              photoId,
+              personalCtx,
+              sharedUser,
+            ),
+          handlerMock: deletePhotoHandler,
+        },
+        {
+          label: 'POST :id/documents → vehicle.documents.write',
+          code: 'vehicle.documents.write',
+          invoke: () =>
+            controller.uploadDocument(
+              vehicleId,
+              { name: 'doc', documentType: 'insurance' },
+              makeFile(),
+              personalCtx,
+              sharedUser,
+            ),
+          handlerMock: uploadDocumentHandler,
+        },
+        {
+          label: 'PATCH :id/documents/:docId → vehicle.documents.write',
+          code: 'vehicle.documents.write',
+          invoke: () =>
+            controller.updateDocument(
+              vehicleId,
+              docId,
+              {},
+              personalCtx,
+              sharedUser,
+            ),
+          handlerMock: updateDocumentHandler,
+        },
+        {
+          label: 'DELETE :id/documents/:docId → vehicle.documents.write',
+          code: 'vehicle.documents.write',
+          invoke: () =>
+            controller.deleteDocument(
+              vehicleId,
+              docId,
+              personalCtx,
+              sharedUser,
+            ),
+          handlerMock: deleteDocumentHandler,
+        },
+      ];
+
+      it.each(mediaWriteCases)(
+        '$label',
+        async ({ code, invoke, handlerMock }) => {
+          handlerMock.execute.mockResolvedValue({ id: 'result' });
+
+          await invoke();
+
+          expect(
+            vehicleAccessService.assertVehiclePermission,
+          ).toHaveBeenCalledWith(
+            expect.objectContaining({
+              vehicleId,
+              user: sharedUser,
+              code,
+            }),
+          );
+        },
+      );
+
+      it('con solo vehicle.read → 403 en escritura y handler NO ejecutado', async () => {
+        vehicleAccessService.assertVehiclePermission.mockImplementation(
+          ({ code }: { code: string }) => {
+            if (code !== 'vehicle.read') throw forbiddenError;
+            return Promise.resolve();
+          },
+        );
+
+        await expect(
+          controller.uploadPhoto(
+            vehicleId,
+            makeFile(),
+            personalCtx,
+            sharedUser,
+          ),
+        ).rejects.toThrow(ForbiddenException);
+
+        expect(uploadPhotoHandler.execute).not.toHaveBeenCalled();
       });
     });
   });

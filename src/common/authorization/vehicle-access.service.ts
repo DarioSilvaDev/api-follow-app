@@ -18,6 +18,20 @@ export interface VehicleCapabilities {
 }
 
 /**
+ * P0-05 (F-06) — códigos del catálogo `module = 'vehicle'` que gobiernan el
+ * acceso compartido (`VehicleAccessPermission`). No se crean códigos nuevos:
+ * son los existentes del seed.
+ */
+export const VEHICLE_PERMISSION_CODES = {
+  READ: 'vehicle.read',
+  PHOTOS_WRITE: 'vehicle.photos.write',
+  DOCUMENTS_WRITE: 'vehicle.documents.write',
+} as const;
+
+export type VehiclePermissionCode =
+  (typeof VEHICLE_PERMISSION_CODES)[keyof typeof VEHICLE_PERMISSION_CODES];
+
+/**
  * VehicleAccessService — Centralized vehicle access validation.
  *
  * Two modes:
@@ -193,6 +207,112 @@ export class VehicleAccessService {
     throw new ForbiddenException(
       'Only the vehicle owner can perform this operation',
     );
+  }
+
+  /**
+   * P0-05 (F-06) — evalúa el contrato de `VehicleAccess`.
+   *
+   * Reglas (decisión PM):
+   * - Owner activo (`VehicleOwnership.endsAt = null`) → bypass.
+   * - `super_admin` de plataforma → bypass.
+   * - `VehicleAccess` vigente (`revokedAt = null` y no expirado): habilitado
+   *   SOLO si posee un `VehicleAccessPermission` cuyo `Permission.code` sea
+   *   `code`.
+   * - Sin `VehicleAccess` vigente → `false`; las demás vías de acceso
+   *   (workshop/dealership) las resuelve el caller con su fallback.
+   *
+   * A diferencia de `assertOwnershipOrSharedAccess`, una fila de acceso
+   * vigente ya NO habilita por sí sola: sus permisos se evalúan.
+   */
+  async hasVehiclePermission(
+    vehicleId: string,
+    userId: string,
+    code: string,
+  ): Promise<boolean> {
+    const { allowed } = await this.resolveVehiclePermission(
+      vehicleId,
+      userId,
+      code,
+    );
+    return allowed;
+  }
+
+  /**
+   * P0-05 (F-06) — enforcea `hasVehiclePermission` y, si el caller no tiene
+   * ninguna fila `VehicleAccess` vigente, delega en el chequeo previo
+   * (`fallback`: ownership/workshop/dealership/super_admin) para no romper
+   * accesos existentes.
+   *
+   * Una fila `VehicleAccess` vigente que no contiene el permiso pedido falla
+   * cerrado (403) y NO cae al fallback: un permiso otorgado nunca se ignora
+   * silenciosamente.
+   */
+  async assertVehiclePermission(params: {
+    vehicleId: string;
+    user: AuthenticatedUser;
+    code: string;
+    fallback?: () => Promise<void>;
+  }): Promise<void> {
+    const { vehicleId, user, code, fallback } = params;
+
+    const { allowed, hasAccessRow } = await this.resolveVehiclePermission(
+      vehicleId,
+      user.id,
+      code,
+    );
+    if (allowed) return;
+
+    if (hasAccessRow) {
+      throw new ForbiddenException(
+        `You do not have the required vehicle permission: ${code}`,
+      );
+    }
+
+    if (fallback) return fallback();
+
+    throw new ForbiddenException('You do not have access to this vehicle');
+  }
+
+  /**
+   * Resolución única de P0-05: devuelve si la operación está permitida y si el
+   * caller tiene una fila `VehicleAccess` vigente (para distinguir “denegado
+   * por permiso” de “sin acceso compartido → evaluar otras vías”).
+   */
+  private async resolveVehiclePermission(
+    vehicleId: string,
+    userId: string,
+    code: string,
+  ): Promise<{ allowed: boolean; hasAccessRow: boolean }> {
+    const hasOwnership = await this.prisma.vehicleOwnership.findFirst({
+      where: { vehicleId, userId, endsAt: null },
+      select: { id: true },
+    });
+    if (hasOwnership) return { allowed: true, hasAccessRow: false };
+
+    if (await this.assertSuperAdmin(userId)) {
+      return { allowed: true, hasAccessRow: false };
+    }
+
+    const access = await this.prisma.vehicleAccess.findFirst({
+      where: {
+        vehicleId,
+        userId,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+      select: {
+        id: true,
+        permissions: {
+          select: { permission: { select: { code: true } } },
+        },
+      },
+    });
+    if (!access) return { allowed: false, hasAccessRow: false };
+
+    return {
+      allowed: access.permissions.some((p) => p.permission.code === code),
+      hasAccessRow: true,
+    };
   }
 
   /**
