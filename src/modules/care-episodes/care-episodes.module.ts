@@ -15,11 +15,13 @@ import { ListServiceTypesHandler } from './queries/list-service-types/list-servi
 import { ListCareEpisodesHandler } from './queries/list-care-episodes/list-care-episodes.handler';
 import { ListVerificationsHandler } from './queries/list-verifications/list-verifications.handler';
 import { GetCareEpisodeHandler } from './queries/get-care-episode/get-care-episode.handler';
+import { CareEpisodeAuditService } from './audit/care-episode-audit.service';
 
 @Module({
   imports: [AuthorizationModule],
   controllers: [CareEpisodesController],
   providers: [
+    CareEpisodeAuditService,
     CreateCareEpisodeHandler,
     CheckInHandler,
     CloseCareEpisodeHandler,

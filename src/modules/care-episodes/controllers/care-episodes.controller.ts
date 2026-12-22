@@ -105,11 +105,15 @@ export class CareEpisodesController {
   // ──────────────────────────────────────────────────────────
 
   @Post()
-  @UseGuards(WorkshopOnlyGuard, PermissionsGuard)
+  @UseGuards(WorkshopOnlyGuard, PermissionsGuard, ThrottlerGuard)
   @Permissions('care-episode.create')
+  // Mismo bucket `default` ya existente (30/60s): la creación también es una
+  // vía de auto-asociación taller→vehículo. No se inventa un bucket nuevo.
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async create(
     @Body() dto: CreateCareEpisodeDto,
     @ActiveContext() ctx: CurrentContext,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
     if (ctx.type !== 'WORKSHOP') {
       // Unreachable: WorkshopOnlyGuard already rejects non-WORKSHOP contexts.
@@ -119,7 +123,7 @@ export class CareEpisodesController {
     }
 
     const careEpisode = await this.createCareEpisodeHandler.execute(
-      new CreateCareEpisodeCommand(dto, ctx.workshopId, ctx.memberId),
+      new CreateCareEpisodeCommand(dto, ctx.workshopId, ctx.memberId, user.id),
     );
 
     return careEpisode;
@@ -141,8 +145,11 @@ export class CareEpisodesController {
   // multipart), por lo que los clientes JSON existentes no cambian.
 
   @Post('check-in')
-  @UseGuards(WorkshopOnlyGuard, PermissionsGuard)
+  @UseGuards(WorkshopOnlyGuard, PermissionsGuard, ThrottlerGuard)
   @Permissions('care-episode.create')
+  // Mismo bucket `default` ya existente (30/60s), por la misma razón que el
+  // alta directa: limitar creación masiva de episodios desde un taller.
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @UseInterceptors(
     FilesInterceptor('files', MAX_CHECK_IN_FILES, {
       dest: TEMP_UPLOAD_DIR,
@@ -176,11 +183,26 @@ export class CareEpisodesController {
   // GET /api/care-episodes/lookup?plate= — Buscar vehículo por placa
   // ──────────────────────────────────────────────────────────
 
+  // Throttle: bucket `default` ya existente (30/60s por IP, spec
+  // care-episode-create-flow §6). No se crea un bucket nuevo. Junto con la
+  // auditoría por workshop/user, limita la enumeración de placas.
   @Get('lookup')
   @UseGuards(WorkshopOnlyGuard, ThrottlerGuard)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  async lookup(@Query('plate') plate: string) {
-    return this.lookupVehicleHandler.execute(plate);
+  async lookup(
+    @Query('plate') plate: string,
+    @ActiveContext() ctx: CurrentContext,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    if (ctx.type !== 'WORKSHOP') {
+      // Unreachable: WorkshopOnlyGuard already rejects non-WORKSHOP contexts.
+      throw new ForbiddenException('Requires a WORKSHOP context');
+    }
+    return this.lookupVehicleHandler.execute(plate, {
+      workshopId: ctx.workshopId,
+      memberId: ctx.memberId,
+      userId: user.id,
+    });
   }
 
   // ──────────────────────────────────────────────────────────

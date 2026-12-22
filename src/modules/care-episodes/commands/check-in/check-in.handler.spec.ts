@@ -13,6 +13,7 @@ import { Prisma } from '@prisma/client';
 import { StorageR2Service } from '../../../../common/storage/storage-r2.service';
 import { NotFoundException } from '../../../../common/exceptions/not-found.exception';
 import { CheckInDto } from '../../dto/check-in.dto';
+import { CareEpisodeAuditService } from '../../audit/care-episode-audit.service';
 import { CheckInCommand } from './check-in.command';
 import { CheckInHandler } from './check-in.handler';
 
@@ -36,6 +37,7 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
     $transaction: jest.Mock;
   };
   let eventEmitterMock: { emit: jest.Mock };
+  let auditMock: { workshopEpisodeCreated: jest.Mock };
 
   const workshopId = 'w1';
   const memberId = 'member-1';
@@ -124,10 +126,12 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
         .mockResolvedValue({ key: attachmentKey, url: attachmentKey }),
       delete: jest.fn().mockResolvedValue(undefined),
     };
+    auditMock = { workshopEpisodeCreated: jest.fn() };
     handler = new CheckInHandler(
       prismaMock as any,
       eventEmitterMock as unknown as EventEmitter2,
       storageMock as unknown as StorageR2Service,
+      auditMock as unknown as CareEpisodeAuditService,
     );
 
     // Defaults del happy path (cada test los ajusta si hace falta).
@@ -236,6 +240,22 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
         createdByMemberId: memberId,
       }),
     );
+
+    // Auditoría P1-11: tenant + actor, sólo IDs (sin patente ni teléfono).
+    expect(auditMock.workshopEpisodeCreated).toHaveBeenCalledWith(
+      { workshopId, memberId, userId },
+      {
+        careEpisodeId: 'ce1',
+        vehicleId: 'v1',
+        flow: 'check-in',
+        vehicleCreated: true,
+      },
+    );
+    const serializedAudit = JSON.stringify(
+      auditMock.workshopEpisodeCreated.mock.calls,
+    );
+    expect(serializedAudit).not.toContain('ABC123');
+    expect(serializedAudit).not.toMatch(/phone|4687486|22681000/i);
   });
 
   it('reutiliza un vehículo existente y NO emite vehicle.registered', async () => {
@@ -877,5 +897,6 @@ describe('CheckInHandler — B-2 check-in unificado', () => {
       'db unavailable',
     );
     expect(eventEmitterMock.emit).not.toHaveBeenCalled();
+    expect(auditMock.workshopEpisodeCreated).not.toHaveBeenCalled();
   });
 });

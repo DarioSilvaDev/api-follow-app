@@ -4,6 +4,7 @@ import { NotFoundException } from '../../../../common/exceptions/not-found.excep
 import { CreateCareEpisodeHandler } from './create-care-episode.handler';
 import { CreateCareEpisodeCommand } from './create-care-episode.command';
 import { CreateCareEpisodeDto } from '../../dto/create-care-episode.dto';
+import { CareEpisodeAuditService } from '../../audit/care-episode-audit.service';
 
 describe('CreateCareEpisodeHandler — F-020 check-in flow', () => {
   let handler: CreateCareEpisodeHandler;
@@ -14,9 +15,11 @@ describe('CreateCareEpisodeHandler — F-020 check-in flow', () => {
     careEpisode: { create: jest.Mock };
   };
   let eventEmitterMock: { emit: jest.Mock };
+  let auditMock: { workshopEpisodeCreated: jest.Mock };
 
   const workshopId = 'w1';
   const memberId = 'member-1';
+  const userId = 'user-1';
   const branchId = 'branch-1';
   const vehicleId = 'v-1';
 
@@ -28,7 +31,7 @@ describe('CreateCareEpisodeHandler — F-020 check-in flow', () => {
       customerComplaint: 'Ruido en frenos',
       ...overrides,
     };
-    return new CreateCareEpisodeCommand(dto, workshopId, memberId);
+    return new CreateCareEpisodeCommand(dto, workshopId, memberId, userId);
   }
 
   beforeEach(() => {
@@ -39,9 +42,11 @@ describe('CreateCareEpisodeHandler — F-020 check-in flow', () => {
       careEpisode: { create: jest.fn() },
     };
     eventEmitterMock = { emit: jest.fn() };
+    auditMock = { workshopEpisodeCreated: jest.fn() };
     handler = new CreateCareEpisodeHandler(
       prismaMock as any,
       eventEmitterMock as unknown as EventEmitter2,
+      auditMock as unknown as CareEpisodeAuditService,
     );
   });
 
@@ -91,6 +96,16 @@ describe('CreateCareEpisodeHandler — F-020 check-in flow', () => {
         createdByMemberId: memberId,
       }),
     );
+    // Auditoría P1-11: tenant + actor, sólo IDs (sin patente ni PII del DTO).
+    expect(auditMock.workshopEpisodeCreated).toHaveBeenCalledWith(
+      { workshopId, memberId, userId },
+      { careEpisodeId: 'ce-1', vehicleId, flow: 'create' },
+    );
+    const serializedAudit = JSON.stringify(
+      auditMock.workshopEpisodeCreated.mock.calls,
+    );
+    expect(serializedAudit).not.toContain('Ruido en frenos');
+    expect(serializedAudit).not.toMatch(/plate|phone/i);
   });
 
   it('persists optional notes when provided', async () => {
@@ -182,5 +197,6 @@ describe('CreateCareEpisodeHandler — F-020 check-in flow', () => {
       'db unavailable',
     );
     expect(eventEmitterMock.emit).not.toHaveBeenCalled();
+    expect(auditMock.workshopEpisodeCreated).not.toHaveBeenCalled();
   });
 });

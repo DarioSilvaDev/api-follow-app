@@ -24,6 +24,7 @@ import { StorageR2Service } from '../../../../common/storage/storage-r2.service'
 import { envs } from '../../../../config/envs';
 import { VehicleRegisteredEvent } from '../../../vehicles/events/vehicle-registered.event';
 import { CareEpisodeCreatedEvent } from '../../events/care-episode-created.event';
+import { CareEpisodeAuditService } from '../../audit/care-episode-audit.service';
 import { CareEpisodeAttachmentItem } from '../../dto/care-episode-detail-response.dto';
 import {
   MAX_CHECK_IN_FILES,
@@ -102,6 +103,7 @@ export class CheckInHandler {
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
     private readonly storage: StorageR2Service,
+    private readonly audit: CareEpisodeAuditService,
   ) {}
 
   async execute(command: CheckInCommand): Promise<CheckInResult> {
@@ -225,6 +227,22 @@ export class CheckInHandler {
       await this.compensateUploads(uploaded);
       throw error;
     }
+
+    // ── Auditoría post-commit (F-20 / P1-11) ──
+    // Sólo IDs internos: NUNCA patente, teléfono del propietario ni el DTO.
+    this.audit.workshopEpisodeCreated(
+      {
+        workshopId: command.workshopId,
+        memberId: command.memberId,
+        userId: command.userId,
+      },
+      {
+        careEpisodeId: result.careEpisodeId,
+        vehicleId: result.vehicleId,
+        flow: 'check-in',
+        vehicleCreated: result.vehicleCreated,
+      },
+    );
 
     // ── Eventos post-commit (nunca antes de confirmar la persistencia) ──
     if (result.vehicleCreated) {

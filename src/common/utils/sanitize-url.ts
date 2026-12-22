@@ -8,6 +8,9 @@
  *   `/api/users/wizard/invitations/{token}` y el token del QR de transferencia
  *   `GET/POST /api/vehicles/transfer/qr/{token}` (+ `/accept`).
  * - Query tokens: `?token=...` (verify-email, reset-password, etc.).
+ * - Patente del lookup de taller: `?plate=...` (F-20 / P1-11). No es un
+ *   secreto, pero es un identificador del vehículo: la traza de auditoría
+ *   registra tenant/actor, no la placa completa.
  */
 const SENSITIVE_URL_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/(\/dealerships\/wizard\/invitations\/)[^/?#]+/, '$1{token}'],
@@ -22,6 +25,7 @@ const SENSITIVE_URL_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   // redacta sólo el segmento del token y se conserva el sufijo de la acción.
   [/(\/vehicle-claims\/public\/)[^/?#]+/, '$1{token}'],
   [/([?&]token=)[^&#]*/g, '$1[REDACTED]'],
+  [/([?&]plate=)[^&#]*/g, '$1[REDACTED]'],
 ];
 
 /**

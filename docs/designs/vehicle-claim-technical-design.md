@@ -566,6 +566,7 @@ Sin endpoint nuevo: `GET /api/vehicle-claims` devuelve `meta.counts` por estado 
 - Token inexistente: `404 "El link no es válido."` (igual para cualquier token basura).
 
 ### 6.7 Otros
+- **Lookup del taller ≠ titularidad (F-20 / P1-11):** `GET /care-episodes/lookup?plate=` sólo resuelve un vehículo por patente para el check-in del taller; **no** asocia el vehículo al taller ni acredita al dueño. El reclamo exige el flujo de este módulo: token de invitación + verificación de patente y factor (últimos 6 del VIN) + commit del propietario autenticado. El lookup se throttlea con el bucket existente (30/60s) y se audita por `workshopId`/`userId` sin PII (sin patente completa ni teléfono).
 - **Celular ≠ autenticación (D-VC-8):** `ownerPhone`/`User.phone` nunca validan identidad ni habilitan login/recuperación; no hay endpoints OTP. La prueba de posesión es el token + la sesión de cuenta.
 - **Validación:** DTOs con `class-validator` bajo el `ValidationPipe` global (`whitelist: true`); `licensePlate` con `@Matches(/^[A-Za-z0-9]{2,10}$/)` (formato D-037), `vinLast6` `@Length(6,6)`, `ticket` `@IsJWT()`.
 - **Errores:** envelope existente vía `AllExceptionsFilter`; códigos de estado 401/404/409/410 usados como en wizard/QR.

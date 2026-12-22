@@ -1,14 +1,17 @@
 import { NotFoundException } from '../../../../common/exceptions/not-found.exception';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import { CareEpisodeAuditService } from '../../audit/care-episode-audit.service';
 import { LookupVehicleHandler } from './lookup-vehicle.handler';
 
 describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', () => {
   let handler: LookupVehicleHandler;
+  let auditMock: { vehicleLookup: jest.Mock };
   let prismaMock: {
     vehicle: { findUnique: jest.Mock };
     vehicleOwnerContact: { findFirst: jest.Mock };
     vehicleOwnership: { findFirst: jest.Mock };
   };
+  const actor = { workshopId: 'w1', memberId: 'm1', userId: 'u1' };
 
   const vehicleRecord = {
     id: 'v-1',
@@ -37,13 +40,17 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
       vehicleOwnerContact: { findFirst: jest.fn().mockResolvedValue(null) },
       vehicleOwnership: { findFirst: jest.fn().mockResolvedValue(null) },
     };
-    handler = new LookupVehicleHandler(prismaMock as unknown as PrismaService);
+    auditMock = { vehicleLookup: jest.fn() };
+    handler = new LookupVehicleHandler(
+      prismaMock as unknown as PrismaService,
+      auditMock as unknown as CareEpisodeAuditService,
+    );
   });
 
   it('normalizes the plate (trim + uppercase) before querying (D-037/D-042)', async () => {
     prismaMock.vehicle.findUnique.mockResolvedValue(vehicleRecord);
 
-    const result = await handler.execute('  abc123  ');
+    const result = await handler.execute('  abc123  ', actor);
 
     expect(prismaMock.vehicle.findUnique).toHaveBeenCalledWith({
       where: { licensePlate: 'ABC123' },
@@ -62,7 +69,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
     };
     prismaMock.vehicle.findUnique.mockResolvedValue(fullRecord);
 
-    const result = await handler.execute('ABC123');
+    const result = await handler.execute('ABC123', actor);
 
     expect(result).toEqual({
       id: 'v-1',
@@ -85,7 +92,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
       version: null,
     });
 
-    const result = await handler.execute('ABC123');
+    const result = await handler.execute('ABC123', actor);
 
     expect(result).toEqual({
       id: 'v-1',
@@ -102,9 +109,23 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
   it('rejects with 404 when the plate is not registered', async () => {
     prismaMock.vehicle.findUnique.mockResolvedValue(null);
 
-    await expect(handler.execute('ZZZ999')).rejects.toThrow(NotFoundException);
+    await expect(handler.execute('ZZZ999', actor)).rejects.toThrow(
+      NotFoundException,
+    );
     expect(prismaMock.vehicleOwnerContact.findFirst).not.toHaveBeenCalled();
     expect(prismaMock.vehicleOwnership.findFirst).not.toHaveBeenCalled();
+    expect(auditMock.vehicleLookup).toHaveBeenCalledWith(actor, 'not_found');
+  });
+
+  it('audits tenant + actor on a hit and never the plate or phone (P1-11)', async () => {
+    prismaMock.vehicle.findUnique.mockResolvedValue(vehicleRecord);
+
+    await handler.execute('ABC123', actor);
+
+    expect(auditMock.vehicleLookup).toHaveBeenCalledWith(actor, 'found', 'v-1');
+    const serializedAudit = JSON.stringify(auditMock.vehicleLookup.mock.calls);
+    expect(serializedAudit).not.toContain('ABC123');
+    expect(serializedAudit).not.toMatch(/phone|4687486|22681000/i);
   });
 
   describe('ownerPhone prefill', () => {
@@ -123,7 +144,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
         createdAt: recordedAt,
       });
 
-      const result = await handler.execute('ABC123');
+      const result = await handler.execute('ABC123', actor);
 
       expect(prismaMock.vehicleOwnerContact.findFirst).toHaveBeenCalledWith({
         where: { vehicleId: 'v-1', isActive: true },
@@ -157,7 +178,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
         },
       });
 
-      const result = await handler.execute('ABC123');
+      const result = await handler.execute('ABC123', actor);
 
       expect(prismaMock.vehicleOwnership.findFirst).toHaveBeenCalledWith({
         where: { vehicleId: 'v-1', endsAt: null },
@@ -199,7 +220,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
         },
       });
 
-      const result = await handler.execute('ABC123');
+      const result = await handler.execute('ABC123', actor);
 
       expect(result.ownerPhone.primary?.source).toBe('owner_contact');
       expect(result.ownerPhone.alternative?.source).toBe('ownership_user');
@@ -222,7 +243,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
         },
       });
 
-      const result = await handler.execute('ABC123');
+      const result = await handler.execute('ABC123', actor);
 
       expect(result.ownerPhone.staleForCurrentOwner).toBe(true);
       expect(result.ownerPhone.currentOwnerSince).toBe(
@@ -248,7 +269,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
         },
       });
 
-      const result = await handler.execute('ABC123');
+      const result = await handler.execute('ABC123', actor);
 
       expect(result.ownerPhone.staleForCurrentOwner).toBe(false);
       expect(result.ownerPhone.primary?.source).toBe('owner_contact');
@@ -270,7 +291,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
         },
       });
 
-      const result = await handler.execute('ABC123');
+      const result = await handler.execute('ABC123', actor);
 
       expect(result.ownerPhone.alternative).toBeNull();
     });
@@ -283,7 +304,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
         createdAt: recordedAt,
       });
 
-      const result = await handler.execute('ABC123');
+      const result = await handler.execute('ABC123', actor);
 
       expect(result.ownerPhone.primary).toEqual({
         areaCode: '336',
@@ -295,7 +316,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
     });
 
     it('returns a null prefill when neither source has phone data', async () => {
-      const result = await handler.execute('ABC123');
+      const result = await handler.execute('ABC123', actor);
 
       expect(result.ownerPhone).toEqual(emptyOwnerPhone);
     });
@@ -308,7 +329,7 @@ describe('LookupVehicleHandler — plate lookup for workshop check-in (F-020)', 
         createdAt: recordedAt,
       });
 
-      const result = await handler.execute('ABC123');
+      const result = await handler.execute('ABC123', actor);
 
       expect(result.ownerPhone.primary).toMatchObject({
         areaCode: '336',

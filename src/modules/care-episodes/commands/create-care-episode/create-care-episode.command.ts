@@ -6,6 +6,8 @@ export class CreateCareEpisodeCommand extends BaseCommand {
     public readonly dto: CreateCareEpisodeDto,
     public readonly workshopId: string,
     public readonly createdByMemberId: string,
+    /** Actor autenticado (contexto WORKSHOP); sólo para auditoría. */
+    public readonly userId: string,
   ) {
     super();
   }

@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { NotFoundException } from '../../../../common/exceptions/not-found.exception';
 import { PrismaService } from '../../../../common/database/prisma.service';
+import {
+  CareEpisodeAuditActor,
+  CareEpisodeAuditService,
+} from '../../audit/care-episode-audit.service';
 
 /** Origen del número sugerido: mostrador o perfil del titular actual. */
 export type OwnerPhoneSource = 'owner_contact' | 'ownership_user';
@@ -45,12 +49,23 @@ interface PhoneSource {
  * vehículo (sin VIN, sin engineNumber). El celular se expone como sugerencia
  * contextual —área/número, origen y fecha— nunca como un dato confirmado: el
  * taller decide. No se expone nombre, email ni documento del propietario.
+ *
+ * ALCANCE (F-20 / P1-11): este lookup NO asocia el vehículo al taller ni
+ * acredita titularidad. Cualquier taller autenticado puede consultar una placa;
+ * por eso cada consulta se audita por `workshopId`/`userId` (sin patente ni
+ * teléfono) y está throttleda en el controller. El reclamo del vehículo exige
+ * el flujo de verificación del dueño en `vehicle-claims` (token de invitación
+ * + patente + factor de los últimos 6 del VIN + commit del propietario
+ * autenticado): el lookup del taller no alcanza para acreditar al dueño.
  */
 @Injectable()
 export class LookupVehicleHandler {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: CareEpisodeAuditService,
+  ) {}
 
-  async execute(rawPlate: string) {
+  async execute(rawPlate: string, actor: CareEpisodeAuditActor) {
     // D-037 / D-042: normalize (trim + uppercase)
     const plate = rawPlate.trim().toUpperCase();
 
@@ -78,8 +93,12 @@ export class LookupVehicleHandler {
     });
 
     if (!vehicle) {
+      this.audit.vehicleLookup(actor, 'not_found');
       throw new NotFoundException('Vehicle', plate);
     }
+    // Traza inmediata al resolver el vehículo: un fallo posterior (contacto /
+    // titularidad) no borra la evidencia de que el taller consultó la placa.
+    this.audit.vehicleLookup(actor, 'found', vehicle.id);
 
     // Dos fuentes posibles: contacto activo del mostrador (D-161/D-173) y
     // titularidad vigente. Se leen en paralelo; solo se exponen área/número.

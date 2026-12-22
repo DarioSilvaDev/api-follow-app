@@ -3,6 +3,7 @@ import { NotFoundException } from '../../../../common/exceptions/not-found.excep
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../../../../common/database/prisma.service';
 import { CareEpisodeCreatedEvent } from '../../events/care-episode-created.event';
+import { CareEpisodeAuditService } from '../../audit/care-episode-audit.service';
 import { CreateCareEpisodeCommand } from './create-care-episode.command';
 
 /**
@@ -20,6 +21,7 @@ export class CreateCareEpisodeHandler {
   constructor(
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly audit: CareEpisodeAuditService,
   ) {}
 
   async execute(command: CreateCareEpisodeCommand) {
@@ -86,6 +88,20 @@ export class CreateCareEpisodeHandler {
         workshopName: branch.workshop?.name ?? null,
       },
     });
+
+    // ── Auditoría (F-20 / P1-11): sólo IDs, nunca patente ni PII ──
+    this.audit.workshopEpisodeCreated(
+      {
+        workshopId: command.workshopId,
+        memberId: command.createdByMemberId,
+        userId: command.userId,
+      },
+      {
+        careEpisodeId: careEpisode.id,
+        vehicleId,
+        flow: 'create',
+      },
+    );
 
     // ── Event: emitted after successful creation (iteración 2-2: source='workshop') ──
     this.eventEmitter.emit(
