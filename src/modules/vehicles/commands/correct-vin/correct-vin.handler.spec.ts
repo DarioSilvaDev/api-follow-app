@@ -10,9 +10,10 @@ import { CorrectVinCommand } from './correct-vin.command';
  *
  * El handler NO reimplementa la autorización: delega en
  * `VehicleAccessService.getCapabilities(...)` con el contexto activo (misma
- * lógica que las demás escrituras). La matriz de autorización por rol/contexto
- * (owner personal, admin/owner de concesionaria titular, super_admin ✅;
- * seller / no-titular ❌) se resuelve en `getCapabilities` y se verifica en
+ * lógica que las demás escrituras). La matriz de autorización por contexto
+ * (owner personal, super_admin, miembro de concesionaria titular con permiso
+ * `dealership.vehicle.vin.correct` ✅; sin permiso / no-titular ❌) se resuelve
+ * en `getCapabilities` y se verifica en
  * `vehicle-access.service.spec.ts`; aquí se verifica que el handler respeta
  * `canCorrectVin` y no escribe nada si es `false`.
  *
@@ -120,7 +121,7 @@ describe('CorrectVinHandler — Gap 1 (D-03/D-144/D-146)', () => {
     );
   });
 
-  it('sin capacidad de corrección (seller / no titular) → 403 sin transacción ni evento', async () => {
+  it('sin capacidad de corrección (sin permiso / no titular) → 403 sin transacción ni evento', async () => {
     vehicleAccessMock.getCapabilities.mockResolvedValue({
       canEdit: false,
       canRecordMileage: false,
@@ -134,7 +135,7 @@ describe('CorrectVinHandler — Gap 1 (D-03/D-144/D-146)', () => {
     expect(eventEmitterMock.emit).not.toHaveBeenCalled();
   });
 
-  it('con capacidad (owner personal / admin titular / super_admin) → corrige, audita y emite', async () => {
+  it('con capacidad (owner personal / miembro con permiso / super_admin) → corrige, audita y emite', async () => {
     const result = await handler.execute(cmd(personalContext));
 
     expect(result).toEqual({ id: 'v1', vin: normalizedVin });

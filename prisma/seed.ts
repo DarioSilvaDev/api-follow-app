@@ -238,6 +238,13 @@ const permissions = [
     code: 'dealership.mileage.record',
     description: 'Record mileage on a dealership-owned vehicle',
   },
+  {
+    module: 'dealership',
+    resource: 'vehicle',
+    action: 'vin.correct',
+    code: 'dealership.vehicle.vin.correct',
+    description: 'Correct the VIN of a vehicle owned by the dealership',
+  },
 
   {
     module: 'member',
@@ -1127,6 +1134,8 @@ const systemDealershipRolePermissions: Record<string, string[]> = {
     'dealership.vehicle.create',
     'dealership.vehicle.edit',
     'dealership.mileage.record',
+    // D-144 (revisada 2026-12-22): corrección de VIN por permiso dedicado.
+    'dealership.vehicle.vin.correct',
     // care episodes / vehicle history
     'care-episode.create',
     'history.view',
@@ -1139,6 +1148,8 @@ const systemDealershipRolePermissions: Record<string, string[]> = {
     'dealership.vehicle.create',
     'dealership.vehicle.edit',
     'dealership.mileage.record',
+    // D-144 (revisada 2026-12-22): corrección de VIN por permiso dedicado.
+    'dealership.vehicle.vin.correct',
     'care-episode.create',
     'history.view',
   ],

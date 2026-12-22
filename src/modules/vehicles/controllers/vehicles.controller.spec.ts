@@ -466,7 +466,7 @@ describe('VehiclesController — D-048 (F-013) authorization + signed URLs', () 
       expect(result.versionId).toBe('ver-1');
     });
 
-    it('reenvía el contexto DEALERSHIP tal cual (D-144: owner/admin titular)', async () => {
+    it('reenvía el contexto DEALERSHIP tal cual (D-144: permiso dealership.vehicle.vin.correct)', async () => {
       correctVinHandler.execute.mockResolvedValue(hydratedVehicle);
 
       await controller.correctVin(

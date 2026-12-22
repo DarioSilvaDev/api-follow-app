@@ -647,20 +647,28 @@ describe('VehicleAccessService', () => {
     });
 
     // ─────────────────────────────────────────────────────────────
-    // D-144: la corrección de VIN la pueden hacer owner/admin (titular);
-    // el vendedor no cambia identidad. La matriz se resuelve por `role.code`.
+    // D-144 (revisada 2026-12-22): la corrección de VIN se gobierna por el
+    // permiso `dealership.vehicle.vin.correct`, no por `role.code`. La
+    // titularidad de la concesionaria sigue siendo requisito.
     // ─────────────────────────────────────────────────────────────
 
-    const dealershipMemberWithRole = (code: string, status = 'active') => {
+    const dealershipMemberForVin = (
+      code: string,
+      codes: string[],
+      status = 'active',
+    ) => {
       prismaMock.dealershipMember.findUnique.mockResolvedValue({
         status,
-        role: { code, permissions: [] },
+        role: {
+          code,
+          permissions: codes.map((c) => ({ permission: { code: c } })),
+        },
       });
     };
 
     // D-133/D-149: miembro con permiso `dealership.vehicle.edit` (owner/admin/
-    // seller por igual). El código de rol se incluye para poder combinar la
-    // matriz de edición con la de corrección de VIN.
+    // seller por igual). El código de rol se mantiene en el mock para probar
+    // que la corrección de VIN ya no lo consulta.
     const dealershipMemberEdit = (code: string, status = 'active') => {
       prismaMock.dealershipMember.findUnique.mockResolvedValue({
         status,
@@ -671,15 +679,15 @@ describe('VehicleAccessService', () => {
       });
     };
 
-    it.each(['owner', 'admin'])(
-      'DEALERSHIP %s titular → canCorrectVin true (D-144)',
+    it.each(['owner', 'admin', 'seller'])(
+      'DEALERSHIP %s titular CON el permiso → canCorrectVin true (D-144: el permiso decide)',
       async (code) => {
         notSuperAdmin();
         // 1ª: ownership personal (null). 2ª: titularidad de la concesionaria.
         prismaMock.vehicleOwnership.findFirst
           .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ id: 'titular-1' });
-        dealershipMemberWithRole(code);
+        dealershipMemberForVin(code, ['dealership.vehicle.vin.correct']);
 
         const caps = await service.getCapabilities({
           vehicleId: 'v1',
@@ -691,10 +699,27 @@ describe('VehicleAccessService', () => {
       },
     );
 
-    it('DEALERSHIP seller titular → canCorrectVin false (D-144: el vendedor no cambia identidad)', async () => {
+    it.each(['owner', 'admin'])(
+      'DEALERSHIP %s titular SIN el permiso → canCorrectVin false (el rol no alcanza)',
+      async (code) => {
+        notSuperAdmin();
+        prismaMock.vehicleOwnership.findFirst.mockResolvedValue(null);
+        dealershipMemberForVin(code, []);
+
+        const caps = await service.getCapabilities({
+          vehicleId: 'v1',
+          userId: 'user-1',
+          context: dealershipCtx,
+        });
+
+        expect(caps.canCorrectVin).toBe(false);
+      },
+    );
+
+    it('DEALERSHIP con el permiso pero NO titular → canCorrectVin false (la titularidad sigue siendo requisito)', async () => {
       notSuperAdmin();
       prismaMock.vehicleOwnership.findFirst.mockResolvedValue(null);
-      dealershipMemberWithRole('seller');
+      dealershipMemberForVin('owner', ['dealership.vehicle.vin.correct']);
 
       const caps = await service.getCapabilities({
         vehicleId: 'v1',
@@ -705,24 +730,14 @@ describe('VehicleAccessService', () => {
       expect(caps.canCorrectVin).toBe(false);
     });
 
-    it('DEALERSHIP admin NO titular → canCorrectVin false', async () => {
+    it('DEALERSHIP con el permiso pero membresía no activa → canCorrectVin false', async () => {
       notSuperAdmin();
       prismaMock.vehicleOwnership.findFirst.mockResolvedValue(null);
-      dealershipMemberWithRole('admin');
-
-      const caps = await service.getCapabilities({
-        vehicleId: 'v1',
-        userId: 'user-1',
-        context: dealershipCtx,
-      });
-
-      expect(caps.canCorrectVin).toBe(false);
-    });
-
-    it('DEALERSHIP admin titular con membresía no activa → canCorrectVin false', async () => {
-      notSuperAdmin();
-      prismaMock.vehicleOwnership.findFirst.mockResolvedValue(null);
-      dealershipMemberWithRole('admin', 'inactive');
+      dealershipMemberForVin(
+        'admin',
+        ['dealership.vehicle.vin.correct'],
+        'inactive',
+      );
 
       const caps = await service.getCapabilities({
         vehicleId: 'v1',

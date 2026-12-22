@@ -38,6 +38,8 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'dealership.vehicle.create',
     'dealership.vehicle.edit',
     'dealership.mileage.record',
+    // D-144 (revisada 2026-12-22): corrección de VIN por permiso dedicado.
+    'dealership.vehicle.vin.correct',
     'care-episode.create',
     'history.view',
   ],
@@ -49,6 +51,8 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'dealership.vehicle.create',
     'dealership.vehicle.edit',
     'dealership.mileage.record',
+    // D-144 (revisada 2026-12-22): corrección de VIN por permiso dedicado.
+    'dealership.vehicle.vin.correct',
     'care-episode.create',
     'history.view',
   ],

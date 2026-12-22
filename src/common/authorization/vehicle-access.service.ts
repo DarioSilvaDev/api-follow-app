@@ -331,10 +331,10 @@ export class VehicleAccessService {
    *   Tras la transferencia pierde la titularidad y la capacidad pasa a `false`.
    * - `canRecordMileage`: PERSONAL → ownership activo; DEALERSHIP → membresía
    *   activa + `dealership.mileage.record` + titularidad; WORKSHOP/PLATFORM → false.
-   * - `canCorrectVin`: D-144 — owner persona activo, super_admin, o miembro
-   *   ACTIVO y TITULAR de la concesionaria con rol `owner`/`admin`
-   *   (el vendedor NO cambia identidad). Espejo de lo que aplica el comando
-   *   `POST /vehicles/:id/vin-correction`.
+   * - `canCorrectVin`: owner persona activo, super_admin, o miembro ACTIVO y
+   *   TITULAR de la concesionaria con permiso `dealership.vehicle.vin.correct`
+   *   (D-144 revisada 2026-12-22: el permiso decide, no `role.code`). Espejo
+   *   de lo que aplica el comando `POST /vehicles/:id/vin-correction`.
    */
   async getCapabilities(params: {
     vehicleId: string;
@@ -377,11 +377,7 @@ export class VehicleAccessService {
       );
       canCorrectVin =
         canCorrectVin ||
-        (await this.isDealershipTitularAdminOrOwner(
-          vehicleId,
-          userId,
-          dealershipCtx,
-        ));
+        (await this.dealershipCanCorrectVin(vehicleId, userId, dealershipCtx));
     }
 
     return {
@@ -438,11 +434,13 @@ export class VehicleAccessService {
   }
 
   /**
-   * Helper: true si miembro titular activo es admin o owner de concesionaria
-   * (para `canCorrectVin` en contexto DEALERSHIP: D-144 — owner/admin titular;
-   * el vendedor no cambia identidad)
+   * Capacidad de corrección de VIN en contexto DEALERSHIP (D-144 revisada
+   * 2026-12-22): membresía activa + permiso `dealership.vehicle.vin.correct` +
+   * la concesionaria es titular actual del vehículo (ownership activo
+   * `type: 'company'`). El permiso, no `role.code`, decide; la titularidad se
+   * conserva como requisito.
    */
-  private async isDealershipTitularAdminOrOwner(
+  private async dealershipCanCorrectVin(
     vehicleId: string,
     userId: string,
     ctx: DealershipContext,
@@ -453,17 +451,21 @@ export class VehicleAccessService {
       },
       select: {
         status: true,
-        role: { select: { code: true } },
+        role: {
+          select: {
+            permissions: {
+              select: { permission: { select: { code: true } } },
+            },
+          },
+        },
       },
     });
     if (!member || member.status !== 'active') return false;
 
-    // D-149: los roles son de sistema y se identifican por `code`
-    // (`owner`/`admin`/`seller`), no por el `name` de presentación.
-    const roleCode = (member.role?.code ?? '').toLowerCase();
-    const isAdminOrOwner = roleCode === 'admin' || roleCode === 'owner';
-
-    if (!isAdminOrOwner) return false;
+    const hasPermission = member.role.permissions.some(
+      (rp) => rp.permission.code === 'dealership.vehicle.vin.correct',
+    );
+    if (!hasPermission) return false;
 
     const titularOwnership = await this.prisma.vehicleOwnership.findFirst({
       where: {
@@ -646,7 +648,3 @@ export class VehicleAccessService {
     return association.length > 0;
   }
 }
-
-
-
-

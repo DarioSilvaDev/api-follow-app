@@ -59,7 +59,7 @@ export class CorrectVinHandler {
 
     // D-146: la atribución de auditoría se deriva del contexto activo en el
     // servidor (nunca del cliente). PERSONAL → actor persona; DEALERSHIP →
-    // miembro de la concesionaria (owner/admin titular, D-144).
+    // miembro de la concesionaria (autorizado por `canCorrectVin`, D-144).
     const isDealership = context?.type === 'DEALERSHIP';
     const dealershipId =
       context && context.type === 'DEALERSHIP' ? context.dealershipId : null;
@@ -120,4 +120,3 @@ export class CorrectVinHandler {
     return updated;
   }
 }
-
