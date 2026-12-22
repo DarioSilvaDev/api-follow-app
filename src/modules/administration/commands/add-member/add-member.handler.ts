@@ -14,8 +14,7 @@ import { AddMemberCommand } from './add-member.command';
  *  - el email se normaliza (`trim().toLowerCase()`);
  *  - el rol se valida ANTES del chequeo de membresía existente;
  *  - si existía una membresía `inactive` (baja suave), se reactiva con el rol
- *    indicado en lugar de responder 409: `status: 'active'`, `leftAt: null`,
- *    `defaultBranchId: null` (evita apuntar a una sucursal de otro taller);
+ *    indicado en lugar de responder 409: `status: 'active'`, `leftAt: null`;
  *    se conserva el `joinedAt` original; no se tocan `invitedAt`/`acceptedAt`/
  *    `lastAccessAt` (metadata histórica del ciclo anterior).
  *  - membresías activas/pendientes/suspendidas siguen devolviendo 409.
@@ -71,7 +70,6 @@ export class AddMemberHandler {
           status: 'active',
           roleId: role.id,
           leftAt: null,
-          defaultBranchId: null,
         },
       });
       this.permissionCache.invalidateUser(user.id);

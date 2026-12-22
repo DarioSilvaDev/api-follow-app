@@ -273,7 +273,6 @@ model WorkshopBranch {
   estimates      Estimate[]
   workOrders     WorkOrder[]
   workshop       Workshop                @relation(fields: [workshopId], references: [id], onDelete: Cascade)
-  members        WorkshopMember[]
 
   @@unique([id, workshopId])
   @@index([workshopId])
@@ -325,7 +324,6 @@ model WorkshopMember {
   workshopId                     String                  @map("workshop_id") @db.Uuid
   userId                         String                  @map("user_id") @db.Uuid
   roleId                         String                  @map("role_id") @db.Uuid
-  defaultBranchId                String?                 @map("default_branch_id") @db.Uuid
   joinedAt                       DateTime                @map("joined_at")
   leftAt                         DateTime?               @map("left_at")
   invitedAt                      DateTime?               @map("invited_at")
@@ -344,7 +342,6 @@ model WorkshopMember {
   performedServiceRecords        ServiceRecord[]
   recordedMileages               VehicleMileage[]
   assignedWorkOrders             WorkOrder[]
-  defaultBranch                  WorkshopBranch?         @relation(fields: [defaultBranchId], references: [id])
   role                           WorkshopRole            @relation(fields: [roleId], references: [id])
   user                           User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
   workshop                       Workshop                @relation(fields: [workshopId], references: [id], onDelete: Cascade)

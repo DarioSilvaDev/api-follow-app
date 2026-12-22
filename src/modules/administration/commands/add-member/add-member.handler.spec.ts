@@ -116,7 +116,6 @@ describe('AddMemberHandler (admin) — alta directa en taller', () => {
       status: 'inactive',
       joinedAt: new Date('2026-01-01'),
       leftAt: new Date('2026-06-01'),
-      defaultBranchId: 'b1',
     });
 
     const member = await run();
@@ -127,7 +126,6 @@ describe('AddMemberHandler (admin) — alta directa en taller', () => {
         status: 'active',
         roleId: 'r1',
         leftAt: null,
-        defaultBranchId: null,
       },
     });
     expect(prismaMock.workshopMember.create).not.toHaveBeenCalled();

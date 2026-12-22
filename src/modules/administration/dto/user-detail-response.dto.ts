@@ -8,8 +8,6 @@ export class WorkshopMembershipSummaryDto {
   roleId!: string;
   roleCode!: string;
   roleName!: string;
-  defaultBranchId!: string | null;
-  defaultBranchName!: string | null;
   status!: string;
   joinedAt!: Date;
   leftAt!: Date | null;
@@ -23,8 +21,6 @@ export class WorkshopMembershipSummaryDto {
       roleId: membership.roleId,
       roleCode: membership.role?.code ?? '',
       roleName: membership.role?.name ?? '',
-      defaultBranchId: membership.defaultBranchId ?? null,
-      defaultBranchName: membership.defaultBranch?.name ?? null,
       status: membership.status,
       joinedAt: membership.joinedAt,
       leftAt: membership.leftAt ?? null,

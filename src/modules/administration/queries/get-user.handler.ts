@@ -38,9 +38,6 @@ export class GetUserHandler {
             role: {
               select: { id: true, code: true, name: true },
             },
-            defaultBranch: {
-              select: { id: true, name: true },
-            },
           },
           orderBy: { joinedAt: 'desc' },
         },
@@ -121,9 +118,6 @@ export class GetUserHandler {
             },
             role: {
               select: { id: true, code: true, name: true },
-            },
-            defaultBranch: {
-              select: { id: true, name: true },
             },
           },
           orderBy: { leftAt: 'desc' },

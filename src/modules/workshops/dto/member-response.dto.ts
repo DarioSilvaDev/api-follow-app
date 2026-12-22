@@ -5,7 +5,6 @@ export class MemberResponseDto {
   userId!: string;
   workshopId!: string;
   roleId!: string;
-  defaultBranchId!: string | null;
   status!: string;
   joinedAt!: Date;
   leftAt!: Date | null;
@@ -23,7 +22,6 @@ export class MemberResponseDto {
       userId: m.userId,
       workshopId: m.workshopId,
       roleId: m.roleId,
-      defaultBranchId: m.defaultBranchId,
       status: m.status,
       joinedAt: m.joinedAt,
       leftAt: m.leftAt,
